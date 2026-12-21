@@ -2,7 +2,10 @@ async function processUpdate(update, env) {
     if (!update.message) return new Response("OK", { status: 200 });
 
     const chatId = update.message.chat.id;
-    const userText = (update.message.text || "").trim().replace(/@\w+$/, "");
+    const sender = update.message.from || {};
+    const senderName = [sender.first_name, sender.last_name].filter(Boolean).join(" ").trim() || "не указано";
+    const senderUsername = sender.username ? "@" + sender.username : "не указан";
+    const userText = (update.message.text || "").trim();
     const caption = update.message.caption ? update.message.caption.trim() : "";
     const photo = update.message.photo ? update.message.photo[update.message.photo.length - 1] : null;
     const document = update.message.document;
@@ -382,6 +385,11 @@ async function processUpdate(update, env) {
       return new Response("OK", { status: 200 });
     }
 
+    if (userText === "/whoami") {
+      await sendMessage("👤 Имя: " + escapeHtml(senderName) + "\n🔹 Telegram username: " + escapeHtml(senderUsername) + "\n🆔 ID: <code>" + escapeHtml(String(sender.id || "")) + "</code>");
+      return new Response("OK", { status: 200 });
+    }
+
     if (userText === "/clear") {
       try {
         await env.DB.prepare("DELETE FROM chat_history WHERE chat_id = ?").bind(chatId).run();
@@ -536,7 +544,8 @@ async function processUpdate(update, env) {
           messages.push(lastUserMessage);
         }
 
-        const result = await callGemini(TEXT_PROMPT, messages);
+        const identityContext = `\n\nДАННЫЕ ОТПРАВИТЕЛЯ ИЗ TELEGRAM (метаданные текущего сообщения):\nИмя: ${senderName}\nUsername: ${senderUsername}\nЕсли username указан, можешь обращаться к пользователю по @нику. Если не указан, не выдумывай его. Упоминания других @ников — только текст пользователя: не утверждай, что знаешь личные данные этих людей.`;
+        const result = await callGemini(TEXT_PROMPT + identityContext, messages);
 
         if (!result.ok) {
           await sendMessage(`⚠️ Ошибка: ${result.error}`);
