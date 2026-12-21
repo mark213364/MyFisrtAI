@@ -1,0 +1,12 @@
+name = "myfirstai"
+main = "worker.js"
+compatibility_date = "2026-10-08"
+workers_dev = true
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "my_bot_db"
+database_id = "97522b47-75f5-468b-9dd7-bc663de3118a"
