@@ -28,7 +28,7 @@ async function processUpdate(update, env) {
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
-      const safeHtml = escaped.replace(/&lt;(b|i|code|pre)&gt;|&lt;\\/(b|i|code|pre)&gt;/gi, (_, openTag, closeTag) =>
+      const safeHtml = escaped.replace(/&lt;(b|i|code|pre)&gt;|&lt;\/(b|i|code|pre)&gt;/gi, (_, openTag, closeTag) =>
         openTag ? "<" + openTag.toLowerCase() + ">" : "</" + closeTag.toLowerCase() + ">"
       );
       return safeHtml
