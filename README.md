@@ -5,7 +5,7 @@ Telegram AI assistant running on Cloudflare Workers.
 ## Stack
 
 - Cloudflare Workers
-- Google Gemini API (model: `gemini-2.5-flash`)
+- Google Gemini API (model: `gemini-3.8-flash`)
 - Cloudflare D1 for chat history
 - Workers AI document conversion
 - Telegram Bot API
