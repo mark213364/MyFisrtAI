@@ -104,7 +104,7 @@ async function processUpdate(update, env) {
 
     // ===== GOOGLE GEMINI =====
 
-    const GEMINI_MODEL = "gemini-3.8-flash";
+    const GEMINI_MODEL = "gemini-2.5-flash";
 
     async function callGemini(systemPrompt, messages) {
       const apiToken = env.API_TOKEN;
