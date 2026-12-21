@@ -115,6 +115,30 @@ async function processUpdate(update, env) {
       return data.ok;
     }
 
+
+    function makeDocx(text) {
+      const enc = new TextEncoder();
+      const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
+      const body = String(text).replace(/\r/g,"").split("\n").map(line => "<w:p><w:r><w:t xml:space=\"preserve\">"+esc(line || " ")+"</w:t></w:r></w:p>").join("");
+      const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>';
+      const files = [
+        ["[Content_Types].xml",'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+        ["_rels/.rels",'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+        ["word/document.xml",doc]
+      ];
+      const u16=n=>new Uint8Array([n&255,(n>>>8)&255]), u32=n=>new Uint8Array([n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255]);
+      const join=parts=>{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let o=0;for(const p of parts){out.set(p,o);o+=p.length;}return out;};
+      const crc32=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return(c^0xffffffff)>>>0;};
+      const local=[], central=[]; let offset=0;
+      for(const [name,value] of files){const n=enc.encode(name),d=enc.encode(value),crc=crc32(d);
+        const h=join([u32(0x04034b50),u16(20),u16(0x0800),u16(0),u16(0),u16(0),u32(crc),u32(d.length),u32(d.length),u16(n.length),u16(0),n]);
+        local.push(h,d);
+        central.push(join([u32(0x02014b50),u16(20),u16(20),u16(0x0800),u16(0),u16(0),u16(0),u32(crc),u32(d.length),u32(d.length),u16(n.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(offset),n]));
+        offset+=h.length+d.length;
+      }
+      const cd=join(central), end=join([u32(0x06054b50),u16(0),u16(0),u16(files.length),u16(files.length),u32(cd.length),u32(offset),u16(0)]);
+      return join([...local,cd,end]);
+    }
     async function generateImage(prompt) {
       const model = "gemini-3.1-flash-image";
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -447,20 +471,31 @@ async function processUpdate(update, env) {
       return new Response("OK", { status: 200 });
     }
 
-    // ===== СОЗДАНИЕ ТЕКСТОВЫХ ФАЙЛОВ =====
-    if (userText && /^(создай файл|сделай файл|сохрани в файл)\b/i.test(userText)) {
-      const requestText = userText.replace(/^(создай файл|сделай файл|сохрани в файл)\s*/i, "");
-      await sendMessage("📁 Готовлю файл...");
-      const fileResult = await callGemini("Создай содержимое файла по запросу. Верни ТОЛЬКО содержимое без пояснений и без Markdown-ограждений.", [{ role: "user", content: requestText }]);
-      if (!fileResult.ok) {
-        await sendMessage("⚠️ Не удалось подготовить файл: " + escapeHtml(fileResult.error).slice(0, 700));
-        return new Response("OK", { status: 200 });
-      }
-      const extMatch = requestText.match(/\.(txt|html|css|js|py|json|csv|md)\b/i);
-      const ext = extMatch ? extMatch[1].toLowerCase() : "txt";
-      const mime = ({txt:"text/plain",html:"text/html",css:"text/css",js:"text/javascript",py:"text/x-python",json:"application/json",csv:"text/csv",md:"text/markdown"})[ext];
-      await sendDocument("markAI-file." + ext, fileResult.content, mime);
-      return new Response("OK", { status: 200 });
+    // ===== УМНОЕ РАСПОЗНАВАНИЕ ЗАПРОСОВ НА ФАЙЛЫ =====
+    const fileIntent = userText && /(?:файл|документ|word|ворд|docx|pdf|txt|таблиц|excel|эксель|презентац|pptx|csv|json)/i.test(userText) &&
+      /(?:сделай|создай|подготовь|сгенерируй|напиши|составь|оформи|сохрани|отправь|пришли|нужен|нужна|надо|хочу|мне|не код|вместо кода)/i.test(userText);
+    if (fileIntent) {
+      await sendMessage("📄 Понял, нужен готовый документ. Подготавливаю и отправляю файл...");
+      try {
+        const result = await callGemini("Ты создаёшь содержимое готового документа. Выполни просьбу пользователя. Верни только содержимое документа, без инструкций по сохранению, без фраз об ограничениях и без Markdown-ограждений.", [{role:"user",content:userText}]);
+        if (!result.ok) { await sendMessage("⚠️ Не получилось подготовить документ: "+escapeHtml(result.error).slice(0,500)); return new Response("OK",{status:200}); }
+        const extMatch = userText.match(/\.(docx|txt|html|css|js|py|json|csv|md)\b/i);
+        const ext = extMatch ? extMatch[1].toLowerCase() : (/\b(txt|текстовый файл)\b/i.test(userText) ? "txt" : "docx");
+        const mime = {docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",txt:"text/plain",html:"text/html",css:"text/css",js:"text/javascript",py:"text/x-python",json:"application/json",csv:"text/csv",md:"text/markdown"}[ext];
+        const content = ext === "docx" ? makeDocx(result.content) : result.content;
+        const sent = await sendDocument(ext==="docx"?"markAI-document.docx":"markAI-file."+ext,content,mime);
+        if (!sent) await sendMessage("⚠️ Документ создан, но Telegram не подтвердил отправку. Попробуй ещё раз.");
+      } catch(e) { console.error("Document generation error:",e?.stack||e?.message||String(e)); await sendMessage("⚠️ Ошибка создания документа: "+escapeHtml(e.message||"неизвестная ошибка").slice(0,500)); }
+      return new Response("OK",{status:200});
+    }
+
+    // ===== ГЕНЕРАЦИЯ ИЗОБРАЖЕНИЙ ПО ЕСТЕСТВЕННОМУ ЗАПРОСУ =====
+    const imageIntent = userText && /(?:нарисуй|сгенерируй|создай|сделай|изобрази|покажи|пришли|отправь).{0,80}(?:фото|картинк|изображени|иллюстрац|аватар|обложк|логотип|арт)|(?:фото|картинк|изображени|иллюстрац|аватар|обложк|логотип|арт).{0,80}(?:сделай|создай|сгенерируй|нарисуй|нужн|хочу|надо)/i.test(userText);
+    if (imageIntent) {
+      await sendMessage("🎨 Понял, создаю изображение...");
+      try { await generateImage(userText); }
+      catch(e) { console.error("Image generation failed:",e?.stack||e?.message||String(e)); await sendMessage("⚠️ Не удалось создать изображение: "+escapeHtml(e.message||"ошибка API").slice(0,500)); }
+      return new Response("OK",{status:200});
     }
 
     // ===== ТЕКСТ =====
