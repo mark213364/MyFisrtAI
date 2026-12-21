@@ -436,10 +436,10 @@ async function processUpdate(update, env) {
 
 
     // ===== ГЕНЕРАЦИЯ ИЗОБРАЖЕНИЙ =====
-    if (userText && /^(нарисуй|создай картинку|сгенерируй изображение|сделай изображение)\\b/i.test(userText)) {
+    if (userText && /^(нарисуй|создай картинку|сгенерируй изображение|сделай изображение)\b/i.test(userText)) {
       await sendMessage("🎨 Создаю изображение...");
       try {
-        await generateImage(userText.replace(/^(нарисуй|создай картинку|сгенерируй изображение|сделай изображение)\\s*/i, ""));
+        await generateImage(userText.replace(/^(нарисуй|создай картинку|сгенерируй изображение|сделай изображение)\s*/i, ""));
       } catch (e) {
         console.error("Image generation failed:", e.message);
         await sendMessage("⚠️ Не удалось создать изображение: " + escapeHtml(e.message).slice(0, 700));
@@ -448,15 +448,15 @@ async function processUpdate(update, env) {
     }
 
     // ===== СОЗДАНИЕ ТЕКСТОВЫХ ФАЙЛОВ =====
-    if (userText && /^(создай файл|сделай файл|сохрани в файл)\\b/i.test(userText)) {
-      const requestText = userText.replace(/^(создай файл|сделай файл|сохрани в файл)\\s*/i, "");
+    if (userText && /^(создай файл|сделай файл|сохрани в файл)\b/i.test(userText)) {
+      const requestText = userText.replace(/^(создай файл|сделай файл|сохрани в файл)\s*/i, "");
       await sendMessage("📁 Готовлю файл...");
       const fileResult = await callGemini("Создай содержимое файла по запросу. Верни ТОЛЬКО содержимое без пояснений и без Markdown-ограждений.", [{ role: "user", content: requestText }]);
       if (!fileResult.ok) {
         await sendMessage("⚠️ Не удалось подготовить файл: " + escapeHtml(fileResult.error).slice(0, 700));
         return new Response("OK", { status: 200 });
       }
-      const extMatch = requestText.match(/\\.(txt|html|css|js|py|json|csv|md)\\b/i);
+      const extMatch = requestText.match(/\.(txt|html|css|js|py|json|csv|md)\b/i);
       const ext = extMatch ? extMatch[1].toLowerCase() : "txt";
       const mime = ({txt:"text/plain",html:"text/html",css:"text/css",js:"text/javascript",py:"text/x-python",json:"application/json",csv:"text/csv",md:"text/markdown"})[ext];
       await sendDocument("markAI-file." + ext, fileResult.content, mime);
