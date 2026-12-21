@@ -27,8 +27,12 @@ export default {
     }
 
     function markdownToHtml(text) {
-      return text
-        .replace(/```(.*?)```/gs, '<pre><code>$1</code></pre>')
+      const escaped = String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+      return escaped
+        .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
         .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
         .replace(/__(.*?)__/g, '<b>$1</b>')
         .replace(/\*(.*?)\*/g, '<i>$1</i>')
@@ -99,7 +103,7 @@ export default {
 
     // ===== GOOGLE GEMINI =====
 
-    const GEMINI_MODEL = "gemini-2.5-flash";
+    const GEMINI_MODEL = "gemini-3.8-flash";
 
     async function callGemini(systemPrompt, messages) {
       const apiToken = env.API_TOKEN;
@@ -340,7 +344,7 @@ export default {
         const result = await callGeminiVision(VISION_PROMPT, userPrompt, base64Image, mimeType);
 
         if (!result.ok) { await sendMessage(`⚠️ Ошибка: ${result.error}`); return new Response("OK", { status: 200 }); }
-        const safeContent = escapeHtml(markdownToHtml(result.content));
+        const safeContent = markdownToHtml(result.content);
         await sendMessage(safeContent);
         await saveToHistory("assistant", result.content);
       } catch (error) { console.error("Photo error:", error.message); await sendMessage("⚠️ Ошибка при обработке фото."); }
@@ -378,7 +382,7 @@ export default {
         ]);
 
         if (!result.ok) { if (statusMsg) await editMessage(statusMsg, `⚠️ Ошибка: ${result.error}`); return new Response("OK", { status: 200 }); }
-        const safeContent = escapeHtml(markdownToHtml(result.content));
+        const safeContent = markdownToHtml(result.content);
         if (statusMsg) await editMessage(statusMsg, safeContent);
         else await sendMessage(safeContent);
         await saveToHistory("assistant", result.content);
@@ -429,7 +433,7 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
-        const safeContent = escapeHtml(markdownToHtml(result.content));
+        const safeContent = markdownToHtml(result.content);
         await sendMessage(safeContent);
         await saveToHistory("assistant", result.content);
       } catch (error) { console.error("Main logic error:", error.message); await sendMessage("⚠️ Что-то пошло не так."); }
