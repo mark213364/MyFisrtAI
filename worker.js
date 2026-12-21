@@ -140,33 +140,23 @@ async function processUpdate(update, env) {
       return join([...local,cd,end]);
     }
     async function generateImage(prompt) {
-      const model = "gemini-3.1-flash-image";
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        headers: { "x-goog-api-key": env.API_TOKEN, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: "Generate an image based on this request. Return an image, not only a description. Prompt: " + prompt }] }],
-          generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
-        })
+      if (!env.AI) throw new Error("Не подключён Cloudflare Workers AI.");
+      // Cloudflare Workers AI image generation avoids the Gemini image quota (which is 0 on this Google project).
+      const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", {
+        prompt: String(prompt).slice(0, 2000),
+        steps: 4
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error?.message || `Image API HTTP ${res.status}`);
-      for (const part of (data.candidates?.[0]?.content?.parts || [])) {
-        const inline = part.inlineData || part.inline_data;
-        if (inline?.data && inline?.mimeType?.startsWith("image/")) {
-          const binary = atob(inline.data);
-          const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          const form = new FormData();
-          form.append("chat_id", String(chatId));
-          form.append("photo", new Blob([bytes], { type: inline.mimeType }), "markAI-generated.png");
-          const sent = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: form });
-          const sentData = await sent.json();
-          if (!sentData.ok) throw new Error(sentData.description || "Telegram не принял изображение");
-          return true;
-        }
-      }
-      throw new Error("Модель не вернула изображение. Попробуй уточнить описание.");
+      if (!result || !result.image) throw new Error("Cloudflare AI не вернул изображение.");
+      const binary = atob(result.image);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("photo", new Blob([bytes], { type: "image/jpeg" }), "markAI-generated.jpg");
+      const sent = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: form });
+      const sentData = await sent.json();
+      if (!sentData.ok) throw new Error(sentData.description || "Telegram не принял изображение");
+      return true;
     }
 
     // ===== GOOGLE GEMINI =====
