@@ -28,16 +28,18 @@ async function processUpdate(update, env) {
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
-      return escaped
-        .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
-        .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+      const safeHtml = escaped.replace(/&lt;(\\/)?(b|i|code|pre)&gt;/gi, (_, slash, tag) =>
+        "<" + (slash || "") + tag.toLowerCase() + ">"
+      );
+      return safeHtml
+        .replace(/```([\\s\\S]*?)```/g, '<pre><code>$1</code></pre>')
+        .replace(/\\*\\*(.*?)\\*\\*/g, '<b>$1</b>')
         .replace(/__(.*?)__/g, '<b>$1</b>')
-        .replace(/\*(.*?)\*/g, '<i>$1</i>')
+        .replace(/\\*(.*?)\\*/g, '<i>$1</i>')
         .replace(/_(.*?)_/g, '<i>$1</i>')
-        .replace(/^#{1,6}\s+(.*)$/gm, '<b>$1</b>')
+        .replace(/^#{1,6}\\s+(.*)$/gm, '<b>$1</b>')
         .replace(/`(.*?)`/g, '<code>$1</code>');
     }
-
     function escapeHtml(text) {
       return String(text)
         .replace(/&/g, "&amp;")
