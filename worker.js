@@ -1,0 +1,440 @@
+export default {
+  async fetch(request, env) {
+    if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+    const update = await request.json();
+    if (!update.message) return new Response("OK", { status: 200 });
+
+    const chatId = update.message.chat.id;
+    const userText = (update.message.text || "").trim().replace(/@\w+$/, "");
+    const caption = update.message.caption ? update.message.caption.trim() : "";
+    const photo = update.message.photo ? update.message.photo[update.message.photo.length - 1] : null;
+    const document = update.message.document;
+
+    // ===== УТИЛИТЫ =====
+
+    function parseKeys(raw) {
+      if (!raw) return [];
+      return raw.split(",").map(k => k.trim()).filter(k => k.length > 0);
+    }
+
+    function shuffle(array) {
+      const arr = [...array];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    function markdownToHtml(text) {
+      return text
+        .replace(/```(.*?)```/gs, '<pre><code>$1</code></pre>')
+        .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+        .replace(/__(.*?)__/g, '<b>$1</b>')
+        .replace(/\*(.*?)\*/g, '<i>$1</i>')
+        .replace(/_(.*?)_/g, '<i>$1</i>')
+        .replace(/^#{1,6}\s+(.*)$/gm, '<b>$1</b>')
+        .replace(/`(.*?)`/g, '<code>$1</code>');
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    // ===== ПОИСК =====
+
+    async function searchWeb(query) {
+      try {
+        const response = await fetch("https://search.parallel.ai/mcp", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream"
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "web_search",
+              arguments: { objective: query, search_queries: [query], max_results: 3 }
+            }
+          })
+        });
+
+        if (!response.ok) return null;
+        const data = await response.json();
+        if (data.result && data.result.content && data.result.content[0]?.text) {
+          return data.result.content[0].text.substring(0, 3000);
+        }
+        return null;
+      } catch (e) { console.error("Search error:", e.message); return null; }
+    }
+
+    // ===== ОТПРАВКА =====
+
+    async function sendMessage(text, replyToMessageId = null) {
+      const payload = { chat_id: chatId, text: text, parse_mode: "HTML" };
+      if (replyToMessageId) payload.reply_to_message_id = replyToMessageId;
+      const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!data.ok) console.error("TG error:", JSON.stringify(data));
+      return data.ok ? data.result.message_id : null;
+    }
+
+    async function editMessage(messageId, text) {
+      await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/editMessageText`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: text, parse_mode: "HTML" })
+      });
+    }
+
+    // ===== GOOGLE GEMINI =====
+
+    const GEMINI_MODEL = "gemini-2.5-flash";
+
+    async function callGemini(systemPrompt, messages) {
+      const apiToken = env.API_TOKEN;
+      if (!apiToken) return { ok: false, error: "Не настроен секрет API_TOKEN в Cloudflare." };
+
+      const contents = messages
+        .filter(message => message && (message.role === "user" || message.role === "assistant" || message.role === "model"))
+        .map(message => ({
+          role: message.role === "assistant" ? "model" : message.role,
+          parts: [{ text: String(message.content || "").slice(0, 12000) }]
+        }))
+        .filter(message => message.parts[0].text.length > 0);
+
+      if (!contents.length) return { ok: false, error: "Пустой запрос." };
+
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+          method: "POST",
+          headers: { "x-goog-api-key": apiToken, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: { temperature: 0.6, maxOutputTokens: 1024 }
+          })
+        });
+
+        const data = await res.json().catch(() => ({}));
+        const content = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("").trim();
+        if (res.ok && content) return { ok: true, content };
+        const providerError = data.error?.message || `HTTP ${res.status}`;
+        console.error("Gemini API error:", res.status, providerError);
+        return { ok: false, error: providerError };
+      } catch (e) {
+        console.error("Gemini request error:", e.message);
+        return { ok: false, error: "Не удалось связаться с Gemini API." };
+      }
+    }
+
+    async function callGeminiVision(systemPrompt, userPrompt, imageBase64, imageMime) {
+      const apiToken = env.API_TOKEN;
+      if (!apiToken) return { ok: false, error: "Не настроен секрет API_TOKEN в Cloudflare." };
+
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+          method: "POST",
+          headers: { "x-goog-api-key": apiToken, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{
+              role: "user",
+              parts: [{ text: userPrompt }, { inlineData: { mimeType: imageMime, data: imageBase64 } }]
+            }],
+            generationConfig: { temperature: 0.6, maxOutputTokens: 1024 }
+          })
+        });
+
+        const data = await res.json().catch(() => ({}));
+        const content = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("").trim();
+        if (res.ok && content) return { ok: true, content };
+        const providerError = data.error?.message || `HTTP ${res.status}`;
+        console.error("Gemini vision error:", res.status, providerError);
+        return { ok: false, error: providerError };
+      } catch (e) {
+        console.error("Gemini vision request error:", e.message);
+        return { ok: false, error: "Не удалось связаться с Gemini API." };
+      }
+    }
+
+    // ===== ИСТОРИЯ С АВТООЧИСТКОЙ =====
+
+    async function trimHistory(targetChatId, maxMessages = 12) {
+      try {
+        const countResult = await env.DB.prepare(
+          "SELECT COUNT(*) as count FROM chat_history WHERE chat_id = ?"
+        ).bind(targetChatId).first();
+
+        if (countResult && countResult.count > maxMessages) {
+          await env.DB.prepare(`
+            DELETE FROM chat_history 
+            WHERE chat_id = ? AND id NOT IN (
+              SELECT id FROM chat_history 
+              WHERE chat_id = ? 
+              ORDER BY id DESC 
+              LIMIT ?
+            )
+          `).bind(targetChatId, targetChatId, maxMessages).run();
+        }
+      } catch (e) { console.error("trimHistory error:", e.message); }
+    }
+
+    async function saveToHistory(role, content) {
+      try {
+        await env.DB.prepare(
+          "INSERT INTO chat_history (chat_id, role, content) VALUES (?, ?, ?)"
+        ).bind(chatId, role, content).run();
+        await trimHistory(chatId, 12);
+      } catch (e) { console.error("saveToHistory error:", e.message); }
+    }
+
+    async function loadHistory() {
+      try {
+        const result = await env.DB.prepare(
+          "SELECT role, content FROM chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 12"
+        ).bind(chatId).all();
+        return result.results.reverse().map(row => ({
+          role: row.role,
+          content: row.content.substring(0, 500)
+        }));
+      } catch (e) { console.error("loadHistory error:", e.message); return []; }
+    }
+
+    // ===== ДОКУМЕНТЫ =====
+
+    async function extractTextFromDocument(fileId, fileName, mimeType) {
+      try {
+        const fileRes = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/getFile?file_id=${fileId}`);
+        const fileData = await fileRes.json();
+        if (!fileData.ok) return null;
+        const filePath = fileData.result.file_path;
+        const fileUrl = `https://api.telegram.org/file/bot${env.BOT_TOKEN}/${filePath}`;
+        const fileResBuffer = await fetch(fileUrl);
+        const fileBlob = await fileResBuffer.blob();
+        const fileBuffer = await fileBlob.arrayBuffer();
+
+        const conversionResult = await Promise.race([
+          env.AI.toMarkdown({ name: fileName, blob: new Blob([fileBlob], { type: mimeType }) }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("TIMEOUT_60S")), 60000))
+        ]);
+
+        if (conversionResult.format === "markdown") {
+          return { text: conversionResult.data, buffer: fileBuffer };
+        }
+      } catch (e) {
+        if (e.message === "TIMEOUT_60S") return { timeout: true };
+      }
+
+      if (mimeType === "text/plain" || fileName.endsWith(".txt")) {
+        try {
+          const fileRes = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/getFile?file_id=${fileId}`);
+          const fileData = await fileRes.json();
+          const filePath = fileData.result.file_path;
+          const fileUrl = `https://api.telegram.org/file/bot${env.BOT_TOKEN}/${filePath}`;
+          const text = await (await fetch(fileUrl)).text();
+          return { text: text, buffer: null };
+        } catch (e) { console.error("Text fallback error:", e.message); }
+      }
+      return null;
+    }
+
+    // ===== URL =====
+
+    function normalizeUrl(url) {
+      const githubBlobMatch = url.match(/^https?:\/\/github\.com\/([^\/]+)\/([^\/]+)\/blob\/(.+)$/);
+      if (githubBlobMatch) {
+        const [, user, repo, rest] = githubBlobMatch;
+        return `https://raw.githubusercontent.com/${user}/${repo}/${rest}`;
+      }
+      const gistMatch = url.match(/^https?:\/\/gist\.github\.com\/([^\/]+)\/([a-f0-9]+)$/);
+      if (gistMatch) return `https://gist.githubusercontent.com/${gistMatch[1]}/${gistMatch[2]}/raw`;
+      const gitlabMatch = url.match(/^https?:\/\/gitlab\.com\/(.+)\/-\/blob\/(.+)$/);
+      if (gitlabMatch) return `https://gitlab.com/${gitlabMatch[1]}/-/raw/${gitlabMatch[2]}`;
+      return url;
+    }
+
+    async function analyzeUrl(url) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const response = await fetch(url, {
+          headers: { "User-Agent": "Mozilla/5.0 (compatible; markAI-Bot/1.0)" },
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        if (!response.ok) return null;
+        const contentType = response.headers.get("content-type") || "";
+        const html = await response.text();
+        if (contentType.includes("text/plain") || contentType.includes("application/json") || contentType.includes("application/javascript")) {
+          return html.substring(0, 5000);
+        }
+        return html.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().substring(0, 5000);
+      } catch (e) { console.error("URL fetch error:", e.message); return null; }
+    }
+
+    // ===== ПРОМПТЫ =====
+
+    const FORMATTING_RULES = `
+
+КРИТИЧЕСКИЕ ПРАВИЛА ФОРМАТИРОВАНИЯ:
+1. Ты работаешь в Telegram с parse_mode="HTML". 
+2. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО использовать Markdown: **, __, ~~, ###, [текст](url).
+3. Вместо Markdown используй ТОЛЬКО HTML: <b>, <i>, <code>, <pre>.
+4. Для формул используй <code>...</code>.
+5. Отвечай по делу.
+`;
+
+    const TEXT_PROMPT = "Ты — markAI, дружелюбный ассистент." + FORMATTING_RULES;
+    const VISION_PROMPT = "Ты — markAI, дружелюбный ассистент. Отвечай понятно." + FORMATTING_RULES;
+    const DOC_PROMPT = "Ты — markAI, ИИ-ассистент. Проанализируй документ и ответь на запрос." + FORMATTING_RULES;
+
+    // ===== КОМАНДЫ =====
+
+    // Игнорируем /menu (без ответа)
+    if (userText === "/menu" || userText === "/menu@markAI213364_bot") {
+      return new Response("OK", { status: 200 });
+    }
+
+    if (userText === "/start") {
+      await sendMessage("👋 Привет! Я markAI твой ИИ ассистент🤖\n\n✍️ Пиши чем помочь.\n\nИли\n\n🖼️ Отправь фото и запрос с чем надо помочь.\n\n🔗 Отправь ссылку — я её прочитаю.\n\n📄 Отправь документ — я его разберу.\n\n🌐 Я умею искать в интернете!\n\n🪄 Жди результат, это быстро.");
+      return new Response("OK", { status: 200 });
+    }
+
+    if (userText === "/clear") {
+      try {
+        await env.DB.prepare("DELETE FROM chat_history WHERE chat_id = ?").bind(chatId).run();
+      } catch (e) { console.error("clear error:", e.message); }
+      await sendMessage("🧹 Память диалога очищена.");
+      return new Response("OK", { status: 200 });
+    }
+
+    // ===== ФОТО =====
+
+    if (photo) {
+      try {
+        const fileRes = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/getFile?file_id=${photo.file_id}`);
+        const fileData = await fileRes.json();
+        const filePath = fileData.result.file_path;
+        const imageRes = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${filePath}`);
+        const imageBuffer = await imageRes.arrayBuffer();
+        const bytes = new Uint8Array(imageBuffer);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        const base64Image = btoa(binary);
+        const mimeType = filePath.endsWith(".png") ? "image/png" : "image/jpeg";
+
+        const userPrompt = caption || "Опиши подробно, что изображено на этой картинке.";
+        await saveToHistory("user", `[Фото] ${userPrompt}`);
+
+        const result = await callGeminiVision(VISION_PROMPT, userPrompt, base64Image, mimeType);
+
+        if (!result.ok) { await sendMessage(`⚠️ Ошибка: ${result.error}`); return new Response("OK", { status: 200 }); }
+        const safeContent = escapeHtml(markdownToHtml(result.content));
+        await sendMessage(safeContent);
+        await saveToHistory("assistant", result.content);
+      } catch (error) { console.error("Photo error:", error.message); await sendMessage("⚠️ Ошибка при обработке фото."); }
+      return new Response("OK", { status: 200 });
+    }
+
+    // ===== ДОКУМЕНТ =====
+
+    if (document) {
+      try {
+        const fileName = document.file_name || "file";
+        const mimeType = document.mime_type || "application/octet-stream";
+
+        const isExcel = mimeType.includes("spreadsheet") || fileName.endsWith(".xlsx") || fileName.endsWith(".xls");
+        if (isExcel) await sendMessage("📊 Excel-файлы обрабатываются дольше обычных...");
+
+        const statusMsg = await sendMessage("📄 Изучаю документ...");
+        const extracted = await extractTextFromDocument(document.file_id, fileName, mimeType);
+
+        if (extracted && extracted.timeout) {
+          if (statusMsg) await editMessage(statusMsg, "⏱️ Файл слишком большой. Попробуй поменьше.");
+          return new Response("OK", { status: 200 });
+        }
+
+        if (!extracted) {
+          if (statusMsg) await editMessage(statusMsg, "⚠️ Не удалось прочитать файл.");
+          return new Response("OK", { status: 200 });
+        }
+
+        const userPrompt = caption || "Проанализируй этот документ и выдели самое важное.";
+        await saveToHistory("user", `[Документ] ${userPrompt}`);
+
+        const result = await callGemini(DOC_PROMPT, [
+          { role: "user", content: `Запрос: ${userPrompt}\n\nСодержимое:\n${extracted.text.substring(0, 10000)}` }
+        ]);
+
+        if (!result.ok) { if (statusMsg) await editMessage(statusMsg, `⚠️ Ошибка: ${result.error}`); return new Response("OK", { status: 200 }); }
+        const safeContent = escapeHtml(markdownToHtml(result.content));
+        if (statusMsg) await editMessage(statusMsg, safeContent);
+        else await sendMessage(safeContent);
+        await saveToHistory("assistant", result.content);
+      } catch (error) { console.error("Document error:", error.message); await sendMessage("⚠️ Ошибка при обработке документа."); }
+      return new Response("OK", { status: 200 });
+    }
+
+    // ===== ТЕКСТ =====
+
+    if (userText) {
+      try {
+        const urlMatch = userText.match(/(https?:\/\/[^\s]+)/);
+        let urlContent = null;
+
+        if (urlMatch) {
+          const normalizedUrl = normalizeUrl(urlMatch[1]);
+          await sendMessage("🔗 Анализирую ссылку...");
+          try {
+            urlContent = await analyzeUrl(normalizedUrl);
+            if (!urlContent || urlContent.length < 50) { await sendMessage("⚠️ Не удалось загрузить содержимое."); return new Response("OK", { status: 200 }); }
+          } catch (e) { await sendMessage("⚠️ Ошибка при загрузке ссылки."); return new Response("OK", { status: 200 }); }
+        }
+
+        await saveToHistory("user", userText);
+        const history = await loadHistory();
+
+        const webContext = await searchWeb(userText);
+
+        const messages = [...history];
+
+        if (webContext) {
+          messages.push({ role: "user", content: `Актуальная информация из интернета:\n\n${webContext}\n\nВопрос: ${userText}` });
+        }
+
+        if (urlContent) messages.push({ role: "user", content: `Содержимое страницы:\n${urlContent}` });
+
+        const totalLength = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
+        if (totalLength > 5000) {
+          const lastUserMessage = messages[messages.length - 1];
+          messages.length = 0;
+          messages.push(lastUserMessage);
+        }
+
+        const result = await callGemini(TEXT_PROMPT, messages);
+
+        if (!result.ok) {
+          await sendMessage(`⚠️ Ошибка: ${result.error}`);
+          return new Response("OK", { status: 200 });
+        }
+
+        const safeContent = escapeHtml(markdownToHtml(result.content));
+        await sendMessage(safeContent);
+        await saveToHistory("assistant", result.content);
+      } catch (error) { console.error("Main logic error:", error.message); await sendMessage("⚠️ Что-то пошло не так."); }
+    }
+
+    return new Response("OK", { status: 200 });
+  }
+};
