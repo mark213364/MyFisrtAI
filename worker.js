@@ -104,6 +104,47 @@ async function processUpdate(update, env) {
       });
     }
 
+
+    async function sendDocument(fileName, content, mimeType = "text/plain") {
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("document", new Blob([content], { type: mimeType }), fileName);
+      const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendDocument`, { method: "POST", body: form });
+      const data = await res.json();
+      if (!data.ok) console.error("TG sendDocument error:", JSON.stringify(data));
+      return data.ok;
+    }
+
+    async function generateImage(prompt) {
+      const model = "gemini-3.1-flash-image";
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": env.API_TOKEN, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "Generate an image based on this request. Return an image, not only a description. Prompt: " + prompt }] }],
+          generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error?.message || `Image API HTTP ${res.status}`);
+      for (const part of (data.candidates?.[0]?.content?.parts || [])) {
+        const inline = part.inlineData || part.inline_data;
+        if (inline?.data && inline?.mimeType?.startsWith("image/")) {
+          const binary = atob(inline.data);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          const form = new FormData();
+          form.append("chat_id", String(chatId));
+          form.append("photo", new Blob([bytes], { type: inline.mimeType }), "markAI-generated.png");
+          const sent = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: form });
+          const sentData = await sent.json();
+          if (!sentData.ok) throw new Error(sentData.description || "Telegram не принял изображение");
+          return true;
+        }
+      }
+      throw new Error("Модель не вернула изображение. Попробуй уточнить описание.");
+    }
+
     // ===== GOOGLE GEMINI =====
 
     const GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -390,6 +431,35 @@ async function processUpdate(update, env) {
         else await sendMessage(safeContent);
         await saveToHistory("assistant", result.content);
       } catch (error) { console.error("Document error:", error.message); await sendMessage("⚠️ Ошибка при обработке документа."); }
+      return new Response("OK", { status: 200 });
+    }
+
+
+    // ===== ГЕНЕРАЦИЯ ИЗОБРАЖЕНИЙ =====
+    if (userText && /^(нарисуй|создай картинку|сгенерируй изображение|сделай изображение)\\b/i.test(userText)) {
+      await sendMessage("🎨 Создаю изображение...");
+      try {
+        await generateImage(userText.replace(/^(нарисуй|создай картинку|сгенерируй изображение|сделай изображение)\\s*/i, ""));
+      } catch (e) {
+        console.error("Image generation failed:", e.message);
+        await sendMessage("⚠️ Не удалось создать изображение: " + escapeHtml(e.message).slice(0, 700));
+      }
+      return new Response("OK", { status: 200 });
+    }
+
+    // ===== СОЗДАНИЕ ТЕКСТОВЫХ ФАЙЛОВ =====
+    if (userText && /^(создай файл|сделай файл|сохрани в файл)\\b/i.test(userText)) {
+      const requestText = userText.replace(/^(создай файл|сделай файл|сохрани в файл)\\s*/i, "");
+      await sendMessage("📁 Готовлю файл...");
+      const fileResult = await callGemini("Создай содержимое файла по запросу. Верни ТОЛЬКО содержимое без пояснений и без Markdown-ограждений.", [{ role: "user", content: requestText }]);
+      if (!fileResult.ok) {
+        await sendMessage("⚠️ Не удалось подготовить файл: " + escapeHtml(fileResult.error).slice(0, 700));
+        return new Response("OK", { status: 200 });
+      }
+      const extMatch = requestText.match(/\\.(txt|html|css|js|py|json|csv|md)\\b/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : "txt";
+      const mime = ({txt:"text/plain",html:"text/html",css:"text/css",js:"text/javascript",py:"text/x-python",json:"application/json",csv:"text/csv",md:"text/markdown"})[ext];
+      await sendDocument("markAI-file." + ext, fileResult.content, mime);
       return new Response("OK", { status: 200 });
     }
 
