@@ -141,9 +141,18 @@ async function processUpdate(update, env) {
     }
     async function generateImage(prompt) {
       if (!env.AI) throw new Error("Не подключён Cloudflare Workers AI.");
-      // Cloudflare Workers AI image generation avoids the Gemini image quota (which is 0 on this Google project).
+      // First translate and clarify the user's intent so FLUX receives a precise visual brief.
+      let visualPrompt = String(prompt).slice(0, 1500);
+      try {
+        const clarified = await callGemini(
+          "You are an expert image-prompt writer. Convert the user's request into one concise, detailed English prompt for an image generation model. Preserve the exact subject, purpose, style, colors, composition, and any requested text or names. For an avatar/profile picture, explicitly create a square 1:1 centered profile avatar, not a room, landscape, vehicle, or unrelated scene. If a nickname is requested, include that exact spelling as prominent readable typography. Never invent a different subject. Output only the final image prompt, no commentary.",
+          [{role:"user",content:String(prompt).slice(0,1500)}]
+        );
+        if (clarified.ok && clarified.content) visualPrompt = clarified.content.slice(0,1800);
+        else console.error("Image prompt clarification failed; using original prompt:",clarified.error);
+      } catch (e) { console.error("Image prompt clarification exception:",e?.message||String(e)); }
       const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", {
-        prompt: String(prompt).slice(0, 2000),
+        prompt: visualPrompt,
         steps: 4
       });
       if (!result || !result.image) throw new Error("Cloudflare AI не вернул изображение.");
