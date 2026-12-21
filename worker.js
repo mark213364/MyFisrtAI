@@ -1,7 +1,4 @@
-export default {
-  async fetch(request, env) {
-    if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
-    const update = await request.json();
+async function processUpdate(update, env) {
     if (!update.message) return new Response("OK", { status: 200 });
 
     const chatId = update.message.chat.id;
@@ -52,7 +49,10 @@ export default {
 
     async function searchWeb(query) {
       try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
         const response = await fetch("https://search.parallel.ai/mcp", {
+          signal: controller.signal,
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -69,6 +69,7 @@ export default {
           })
         });
 
+        clearTimeout(timeoutId);
         if (!response.ok) return null;
         const data = await response.json();
         if (data.result && data.result.content && data.result.content[0]?.text) {
@@ -439,6 +440,22 @@ export default {
       } catch (error) { console.error("Main logic error:", error.message); await sendMessage("⚠️ Что-то пошло не так."); }
     }
 
+    return new Response("OK", { status: 200 });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+    let update;
+    try {
+      update = await request.json();
+    } catch (error) {
+      console.error("Invalid Telegram update:", error.message);
+      return new Response("Bad Request", { status: 400 });
+    }
+    ctx.waitUntil(processUpdate(update, env).catch(error => {
+      console.error("Background Telegram update failed:", error?.stack || error?.message || String(error));
+    }));
     return new Response("OK", { status: 200 });
   }
 };
