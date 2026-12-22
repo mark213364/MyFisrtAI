@@ -570,9 +570,66 @@ async function processUpdate(update, env) {
     return new Response("OK", { status: 200 });
 }
 
+
+async function verifyTelegramWebApp(initData, botToken) {
+  if (!initData || !botToken) return null;
+  const params = new URLSearchParams(initData);
+  const receivedHash = params.get("hash");
+  const authDate = Number(params.get("auth_date") || 0);
+  if (!receivedHash || !authDate || Math.abs(Date.now()/1000-authDate) > 86400) return null;
+  params.delete("hash");
+  const checkString = [...params.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>k+"="+v).join("\n");
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey("raw", enc.encode("WebAppData"), {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
+  const secret = await crypto.subtle.sign("HMAC", keyMaterial, enc.encode(botToken));
+  const hmacKey = await crypto.subtle.importKey("raw", secret, {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, enc.encode(checkString)));
+  const hex = [...digest].map(b=>b.toString(16).padStart(2,"0")).join("");
+  if (hex.length !== receivedHash.length || !crypto.subtle.timingSafeEqual) {
+    if (hex !== receivedHash) return null;
+  } else if (!crypto.subtle.timingSafeEqual(hex, receivedHash)) return null;
+  try { const user = JSON.parse(params.get("user") || "null"); return user && user.id ? String(user.id) : null; } catch { return null; }
+}
+
+const PLUGIN_CATALOG = [
+  {id:"github",name:"GitHub",description:"Управление репозиториями, файлами, коммитами и Issues.",category:"Разработка",permissions:["github:read","github:write"]},
+  {id:"cloudflare",name:"Cloudflare",description:"Workers, D1, настройки и диагностика Cloudflare.",category:"Инфраструктура",permissions:["cloudflare:read","cloudflare:write"]},
+  {id:"web-search",name:"Web Search",description:"Поиск актуальной информации в интернете.",category:"Интернет",permissions:["web:search"]},
+  {id:"gemini",name:"Google Gemini",description:"Текстовый ИИ и обработка запросов.",category:"ИИ",permissions:["ai:generate"]},
+  {id:"3d-studio",name:"3D Studio",description:"Создание и просмотр трёхмерных объектов.",category:"Творчество",permissions:["3d:generate"]}
+];
+
+async function handlePluginApi(request, env) {
+  const cors = {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","Vary":"Origin"};
+  const userId = await verifyTelegramWebApp(request.headers.get("X-Telegram-Init-Data"), env.BOT_TOKEN);
+  if (!userId) return new Response(JSON.stringify({error:"Открой приложение через Telegram."}),{status:401,headers:cors});
+  if (request.method === "GET") {
+    const rows = await env.DB.prepare("SELECT plugin_id, enabled, installed_at FROM user_plugins WHERE user_id = ?").bind(userId).all();
+    const installed = new Map((rows.results||[]).map(r=>[r.plugin_id,r]));
+    return new Response(JSON.stringify({plugins:PLUGIN_CATALOG.map(p=>({...p,installed:installed.has(p.id),enabled:installed.has(p.id)&&!!installed.get(p.id).enabled,installedAt:installed.get(p.id)?.installed_at||null}))}),{headers:cors});
+  }
+  if (request.method !== "POST") return new Response(JSON.stringify({error:"Method not allowed"}),{status:405,headers:cors});
+  let body; try { body=await request.json(); } catch { return new Response(JSON.stringify({error:"Invalid JSON"}),{status:400,headers:cors}); }
+  const plugin=PLUGIN_CATALOG.find(p=>p.id===body.pluginId);
+  if (!plugin) return new Response(JSON.stringify({error:"Неизвестный плагин."}),{status:404,headers:cors});
+  if (body.action === "install") {
+    await env.DB.prepare("INSERT INTO user_plugins(user_id,plugin_id,enabled) VALUES(?,?,1) ON CONFLICT(user_id,plugin_id) DO UPDATE SET enabled=1").bind(userId,plugin.id).run();
+    for (const permission of plugin.permissions) await env.DB.prepare("INSERT OR IGNORE INTO plugin_permissions(user_id,plugin_id,permission) VALUES(?,?,?)").bind(userId,plugin.id,permission).run();
+  } else if (body.action === "disable" || body.action === "enable") {
+    await env.DB.prepare("UPDATE user_plugins SET enabled=? WHERE user_id=? AND plugin_id=?").bind(body.action==="enable"?1:0,userId,plugin.id).run();
+  } else if (body.action === "uninstall") {
+    await env.DB.prepare("DELETE FROM user_plugins WHERE user_id=? AND plugin_id=?").bind(userId,plugin.id).run();
+    await env.DB.prepare("DELETE FROM user_plugin_settings WHERE user_id=? AND plugin_id=?").bind(userId,plugin.id).run();
+    await env.DB.prepare("DELETE FROM plugin_permissions WHERE user_id=? AND plugin_id=?").bind(userId,plugin.id).run();
+  } else return new Response(JSON.stringify({error:"Неизвестное действие."}),{status:400,headers:cors});
+  return new Response(JSON.stringify({ok:true}),{headers:cors});
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/plugins") return handlePluginApi(request, env);
+
     if (request.method === "GET" && url.pathname.startsWith("/plugins")) {
       const path = url.pathname === "/plugins" || url.pathname === "/plugins/" ? "plugins/app/index.html" :
         url.pathname === "/plugins/manifest.json" ? "plugins/manifest.json" :
