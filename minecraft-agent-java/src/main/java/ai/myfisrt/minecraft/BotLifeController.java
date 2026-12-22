@@ -5,7 +5,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.entity.Player;
+import org.bukkit.entity.Player;\nimport org.bukkit.Bukkit;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.Tag;
 import org.bukkit.scheduler.BukkitTask;
@@ -55,7 +55,7 @@ final class BotLifeController {
     BotLifeController(MyFisrtAIPlugin plugin) {
         this.plugin = plugin;
         this.memoryFile = new File(plugin.getDataFolder(), "explored.yml");
-        loadExplorationMemory();
+        loadExplorationMemory();\n        loadHome();
     }
 
     void start(Player player) {
@@ -89,13 +89,139 @@ final class BotLifeController {
         saveExplorationMemory();
     }
 
+
+    private enum Mode { WANDER, FOLLOW, STOPPED }
+    private Mode mode = Mode.WANDER;
+    private String followTarget = "";
+    private Location home;
+
+    void handleCommand(Player sender, String raw) {
+        if (raw == null) return;
+        String message = raw.toLowerCase(java.util.Locale.ROOT);
+        Player bot = Bukkit.getPlayerExact(BotController.currentNickname());
+        if (bot == null || !bot.isOnline()) return;
+        if (message.matches(".*\\b(стоп|стой|остановись|хватит)\\b.*")) {
+            mode = Mode.STOPPED; destination = null; route.clear();
+            bot.setSprinting(false); bot.setVelocity(new Vector(0, 0, 0));
+            bot.chat("Хорошо, остановился."); return;
+        }
+        if (message.matches(".*\\b(следуй|иди за мной|за мной|follow)\\b.*")) {
+            mode = Mode.FOLLOW; followTarget = sender.getName();
+            bot.chat("Иду за тобой."); return;
+        }
+        if (message.matches(".*\\b(исследуй|гуляй|броди|исследование)\\b.*")) {
+            mode = Mode.WANDER; destination = null; route.clear();
+            bot.chat("Продолжаю исследовать мир."); return;
+        }
+        if (message.matches(".*\\b(домой|запомни дом|это мой дом)\\b.*")) {
+            home = sender.getLocation().clone();
+            saveHome();
+            bot.chat("Запомнил это место как дом."); return;
+        }
+        if (message.matches(".*\\b(ко мне|иди сюда|подойди)\\b.*")) {
+            mode = Mode.FOLLOW; followTarget = sender.getName();
+            destination = sender.getLocation().clone(); route.clear();
+            bot.chat("Сейчас подойду."); return;
+        }
+        if (message.matches(".*\\b(дерево|древесин|бревна|брёвна)\\b.*")) {
+            mode = Mode.WANDER; destination = null; route.clear();
+            bot.chat("Поищу деревья и попробую добыть древесину."); return;
+        }
+        if (message.matches(".*\\b(домой возвращайся|вернись домой)\\b.*") && home != null) {
+            mode = Mode.WANDER; destination = home.clone(); route.clear();
+            bot.chat("Возвращаюсь домой."); return;
+        }
+        if (message.matches(".*\\b(инвентарь|что у тебя)\\b.*")) {
+            bot.chat("В инвентаре: " + inventorySummary(bot) + "."); return;
+        }
+    }
+
+    private String inventorySummary(Player player) {
+        int stacks = 0;
+        for (ItemStack item : player.getInventory().getStorageContents()) {
+            if (item != null && item.getType() != Material.AIR) stacks++;
+        }
+        return stacks + " занятых слотов";
+    }
+
+    private void saveHome() {
+        if (home == null) return;
+        YamlConfiguration data = new YamlConfiguration();
+        data.set("world", home.getWorld().getName());
+        data.set("x", home.getX()); data.set("y", home.getY()); data.set("z", home.getZ());
+        data.set("yaw", home.getYaw()); data.set("pitch", home.getPitch());
+        try { data.save(new File(plugin.getDataFolder(), "home.yml")); }
+        catch (IOException ex) { plugin.getLogger().warning("Could not save home: " + ex.getMessage()); }
+    }
+
+    private void loadHome() {
+        File file = new File(plugin.getDataFolder(), "home.yml");
+        if (!file.isFile()) return;
+        YamlConfiguration data = YamlConfiguration.loadConfiguration(file);
+        World world = plugin.getServer().getWorld(data.getString("world", ""));
+        if (world != null) home = new Location(world, data.getDouble("x"), data.getDouble("y"),
+            data.getDouble("z"), (float)data.getDouble("yaw"), (float)data.getDouble("pitch"));
+    }
+
+    private void collectNearbyDrops(Player player) {
+        if (!plugin.getConfig().getBoolean("autonomy.collect-items", true)) return;
+        for (org.bukkit.entity.Entity entity : player.getNearbyEntities(1.6, 1.2, 1.6)) {
+            if (!(entity instanceof org.bukkit.entity.Item drop)) continue;
+            Map<Integer, ItemStack> leftovers = player.getInventory().addItem(drop.getItemStack().clone());
+            if (leftovers.isEmpty()) drop.remove();
+            else {
+                ItemStack remaining = leftovers.values().iterator().next();
+                if (remaining.getAmount() != drop.getItemStack().getAmount()) {
+                    drop.setItemStack(remaining);
+                }
+            }
+        }
+    }
+
+    private void eatIfHungry(Player player) {
+        if (!plugin.getConfig().getBoolean("autonomy.auto-eat", true) || player.getFoodLevel() > 14) return;
+        for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item == null || !item.getType().isEdible()) continue;
+            Material type = item.getType();
+            if (type == Material.ROTTEN_FLESH || type == Material.POISONOUS_POTATO
+                || type == Material.SPIDER_EYE || type == Material.PUFFERFISH
+                || type == Material.CHORUS_FRUIT) continue;
+            player.getInventory().setItem(slot, item.getAmount() == 1 ? null : item.clone());
+            ItemStack updated = player.getInventory().getItem(slot);
+            if (updated != null) updated.setAmount(updated.getAmount() - 1);
+            player.setFoodLevel(Math.min(20, player.getFoodLevel() + 4));
+            player.setSaturation(Math.min(20f, player.getSaturation() + 3f));
+            break;
+        }
+    }
+
+    private boolean fleeHostiles(Player player) {
+        if (!plugin.getConfig().getBoolean("autonomy.avoid-hostiles", true)) return false;
+        org.bukkit.entity.Entity threat = null;
+        double nearest = 100.0;
+        for (org.bukkit.entity.Entity entity : player.getNearbyEntities(6, 4, 6)) {
+            if (!(entity instanceof org.bukkit.entity.Monster)) continue;
+            double d = entity.getLocation().distanceSquared(player.getLocation());
+            if (d < nearest) { nearest = d; threat = entity; }
+        }
+        if (threat == null) return false;
+        Vector escape = player.getLocation().toVector().subtract(threat.getLocation().toVector());
+        escape.setY(0);
+        if (escape.lengthSquared() < 0.01) escape = new Vector(1, 0, 0);
+        player.setSprinting(true);
+        player.setVelocity(escape.normalize().multiply(0.28).setY(player.isOnGround() ? 0.18 : player.getVelocity().getY()));
+        player.lookAt(threat.getLocation(), LookAnchor.EYES);
+        return true;
+    }
+
     private void tick(Player player) {
         if (!player.isOnline() || player.isDead()) {
             stop();
             return;
         }
 
-        long now = plugin.getServer().getCurrentTick();
+        collectNearbyDrops(player);\n        eatIfHungry(player);\n        if (fleeHostiles(player)) return;\n        if (mode == Mode.STOPPED) return;\n        if (mode == Mode.FOLLOW) {\n            Player target = Bukkit.getPlayerExact(followTarget);\n            if (target == null || !target.isOnline() || target.getWorld() != player.getWorld()) { mode = Mode.WANDER; }\n            else if (player.getLocation().distanceSquared(target.getLocation()) > 9.0) {\n                Location follow = target.getLocation().clone();\n                if (destination == null || destination.distanceSquared(follow) > 4.0) { destination = follow; rebuildRoute(player, destination); }\n            } else { destination = null; route.clear(); player.setSprinting(false); }\n        }\n        long now = plugin.getServer().getCurrentTick();
         rememberCurrentArea(player.getLocation());
         if (now >= nextMemorySaveTick) {
             saveExplorationMemory();
