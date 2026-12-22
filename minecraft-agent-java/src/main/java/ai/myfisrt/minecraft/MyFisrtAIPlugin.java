@@ -15,6 +15,9 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
         saveDefaultConfig();
         String token = System.getenv("MINECRAFT_AGENT_TOKEN");
         if (token == null || token.isBlank()) {
+            token = getConfig().getString("agent-token", "").trim();
+        }
+        if (token == null || token.isBlank()) {
             getLogger().severe("MINECRAFT_AGENT_TOKEN is missing. Remote control is disabled.");
             getServer().getPluginManager().disablePlugin(this);
             return;
