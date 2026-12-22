@@ -48,41 +48,40 @@ final class ChatObserver implements Listener {
             lastReplyByPlayer.put(player, now);
         }
 
+        // Handle supported game commands first on the server thread. Do not ask
+        // Gemini to improvise an answer to a command the controller can execute.
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player sender = Bukkit.getPlayerExact(player);
-            if (sender != null && sender.isOnline()) plugin.botLife().handleCommand(sender, message);
-        });
+            if (sender == null || !sender.isOnline()) return;
+            if (plugin.botLife().handleCommand(sender, message)) return;
 
-        StringBuilder context = new StringBuilder();
-        synchronized (history) {
-            for (String line : history) context.append(player).append(": ").append(line).append("\n");
-        }
-        plugin.getLogger().info("Chat mention of " + nick + " by " + player + "; requesting Gemini response.");
-        plugin.gemini().reply(player, context.toString()).thenAccept(answer -> {
-            if (answer == null || answer.isBlank()) return;
-            Bukkit.getScheduler().runTask(plugin, () -> {
-                Player fakePlayer = Bukkit.getPlayerExact(BotController.currentNickname());
-                if (fakePlayer == null || !fakePlayer.isOnline()) {
-                    plugin.getLogger().warning("Gemini replied, but fake player is not online.");
-                    return;
-                }
-                // Use FakePlayerPlus' documented chat command instead of Bukkit Player.chat(),
-                // which is not reliably implemented by fake-player wrappers.
-                String safeAnswer = answer.replace("\\", "\\\\")
-                    .replace("\"", "\\\"")
-                    .replace("\\n", " ")
-                    .replace("\\r", " ")
-                    .trim();
-                if (safeAnswer.isEmpty()) return;
-                boolean sent = Bukkit.dispatchCommand(
-                    Bukkit.getConsoleSender(),
-                    "fp chat \"" + safeAnswer + "\" " + fakePlayer.getName()
-                );
-                if (!sent) {
-                    plugin.getLogger().warning("FakePlayerPlus rejected the chat response for " + fakePlayer.getName());
-                } else {
-                    plugin.getLogger().info("Sent Gemini reply through FakePlayerPlus chat for " + fakePlayer.getName());
-                }
+            String context = "Последнее сообщение игрока " + player + ": " + message;
+            plugin.getLogger().info("Chat mention of " + nick + " by " + player
+                + "; requesting Gemini response for conversation only.");
+            plugin.gemini().reply(player, context).thenAccept(answer -> {
+                if (answer == null || answer.isBlank()) return;
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    Player fakePlayer = Bukkit.getPlayerExact(BotController.currentNickname());
+                    if (fakePlayer == null || !fakePlayer.isOnline()) {
+                        plugin.getLogger().warning("Gemini replied, but fake player is not online.");
+                        return;
+                    }
+                    String safeAnswer = answer.replace("\\", "\\\\")
+                        .replace("\"", "\\\"")
+                        .replace("\\n", " ")
+                        .replace("\\r", " ")
+                        .trim();
+                    if (safeAnswer.isEmpty()) return;
+                    boolean sent = Bukkit.dispatchCommand(
+                        Bukkit.getConsoleSender(),
+                        "fp chat \"" + safeAnswer + "\" " + fakePlayer.getName()
+                    );
+                    if (!sent) {
+                        plugin.getLogger().warning("FakePlayerPlus rejected the chat response for " + fakePlayer.getName());
+                    } else {
+                        plugin.getLogger().info("Sent Gemini reply through FakePlayerPlus chat for " + fakePlayer.getName());
+                    }
+                });
             });
         });
     }
