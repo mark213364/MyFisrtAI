@@ -579,7 +579,7 @@ export default {
         url.pathname === "/plugins/app.js" ? "plugins/app/app.js" :
         url.pathname === "/plugins/styles.css" ? "plugins/app/styles.css" :
         url.pathname === "/plugins/app.js/" ? "plugins/app/app.js" :
-        url.pathname.replace(/^\\//, "");
+        url.pathname.slice(1);
       const allowed = new Set(["plugins/app/index.html","plugins/manifest.json","plugins/app/app.js","plugins/app/styles.css"]);
       if (!allowed.has(path)) return new Response("Not Found", {status:404});
       const asset = await fetch("https://raw.githubusercontent.com/mark213364/MyFisrtAI/main/" + path);
