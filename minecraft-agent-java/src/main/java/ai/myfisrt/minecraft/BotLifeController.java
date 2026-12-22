@@ -97,6 +97,10 @@ final class BotLifeController {
     private Mode mode = Mode.WANDER;
     private String followTarget = "";
     private Location home;
+    private boolean woodTaskActive;
+    private int requestedLogs;
+    private int taskLogsCollected;
+    private String mineTarget = "";
 
     boolean handleCommand(Player sender, String raw) {
         if (raw == null) return false;
@@ -142,6 +146,64 @@ final class BotLifeController {
             return true;
         }
         return false;
+    }
+
+    void executeAiAction(Player sender, GeminiClient.AiDecision decision) {
+        Player bot = Bukkit.getPlayerExact(BotController.currentNickname());
+        if (bot == null || !bot.isOnline() || decision == null) return;
+        String action = decision.action();
+        String target = decision.target() == null ? "" : decision.target().trim().toLowerCase(java.util.Locale.ROOT);
+        switch (action) {
+            case "STOP" -> {
+                mode = Mode.STOPPED; destination = null; route.clear(); routeTarget = null;
+                woodTaskActive = false; mineTarget = "";
+                bot.setSprinting(false); bot.setVelocity(new Vector(0, 0, 0));
+            }
+            case "FOLLOW" -> {
+                mode = Mode.FOLLOW; followTarget = sender.getName();
+                destination = sender.getLocation().clone(); route.clear(); routeTarget = null;
+            }
+            case "WANDER", "EXPLORE" -> {
+                mode = Mode.WANDER; destination = null; route.clear(); routeTarget = null;
+                woodTaskActive = false; mineTarget = "";
+            }
+            case "GATHER_WOOD" -> {
+                mode = Mode.WANDER; destination = null; route.clear(); routeTarget = null;
+                woodTaskActive = true; mineTarget = "";
+                requestedLogs = decision.amount() > 0 ? decision.amount() : 2;
+                taskLogsCollected = 0; harvestedLogs = 0; treeAnchor = null; nextHarvestTick = 0L;
+            }
+            case "MINE" -> {
+                mode = Mode.WANDER; destination = null; route.clear(); routeTarget = null;
+                woodTaskActive = false;
+                mineTarget = target;
+                nextMineTick = 0L;
+            }
+            case "INVENTORY" -> bot.chat("В инвентаре: " + inventorySummary(bot) + ".");
+            case "EQUIP" -> {
+                Material wanted = materialFromName(decision.target());
+                if (wanted == null) { bot.chat("Не понял, какой предмет надеть."); break; }
+                int slot = findMaterial(bot, wanted);
+                if (slot < 0) { bot.chat("У меня нет этого предмета."); break; }
+                ItemStack item = bot.getInventory().getItem(slot);
+                String name = wanted.name();
+                if (name.endsWith("_HELMET")) bot.getInventory().setHelmet(item.clone());
+                else if (name.endsWith("_CHESTPLATE")) bot.getInventory().setChestplate(item.clone());
+                else if (name.endsWith("_LEGGINGS")) bot.getInventory().setLeggings(item.clone());
+                else if (name.endsWith("_BOOTS")) bot.getInventory().setBoots(item.clone());
+                else { bot.chat("Этот предмет нельзя надеть как броню."); break; }
+                bot.getInventory().setItem(slot, null);
+                bot.updateInventory();
+            }
+            default -> { }
+        }
+    }
+
+    private Material materialFromName(String value) {
+        if (value == null || value.isBlank()) return null;
+        String name = value.toUpperCase(java.util.Locale.ROOT).replace(' ', '_').replace('-', '_');
+        try { return Material.valueOf(name); }
+        catch (IllegalArgumentException ignored) { return null; }
     }
 
     private String inventorySummary(Player player) {
@@ -536,6 +598,7 @@ final class BotLifeController {
         }
 
         harvestNearbyTree(player);
+        if (!mineTarget.isBlank()) mineNearbyResource(player);
 
         Location waypoint = route.get(routeIndex);
         // Aim toward the waypoint at eye level; aiming 0.8 blocks above its
@@ -574,8 +637,10 @@ final class BotLifeController {
      * which avoids treating most player-built log structures as trees. Normal
      * BlockBreakEvent processing is retained so protection plugins can cancel it.
      */
+    private void botTaskMessage(Player player, String message) { player.chat(message); }
+
     private void harvestNearbyTree(Player player) {
-        if (!plugin.getConfig().getBoolean("autonomy.harvest-trees", true)) return;
+        if (!woodTaskActive || !plugin.getConfig().getBoolean("autonomy.harvest-trees", true)) return;
         long tick = plugin.getServer().getCurrentTick();
         if (tick < nextHarvestTick) return;
         int radius = Math.max(2, Math.min(7, plugin.getConfig().getInt("autonomy.harvest-radius", 5)));
@@ -637,7 +702,12 @@ final class BotLifeController {
         player.swingMainHand();
         if (player.breakBlock(target)) {
             harvestedLogs++;
-            plugin.getLogger().info("Bot harvested a log (" + harvestedLogs + "/" + maxLogs + ").");
+            taskLogsCollected++;
+            plugin.getLogger().info("Bot harvested a log (" + taskLogsCollected + "/" + requestedLogs + ").");
+            if (taskLogsCollected >= requestedLogs) {
+                woodTaskActive = false; destination = null; route.clear(); routeTarget = null;
+                botTaskMessage(player, "Поручение выполнено: добыл " + taskLogsCollected + " брёвен.");
+            }
         }
         nextHarvestTick = tick + 12L;
     }
