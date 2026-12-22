@@ -12,13 +12,22 @@ for (const key of required) {
   }
 }
 
+const auth = (process.env.MC_AUTH || "offline").trim().toLowerCase();
+if (!["offline", "microsoft"].includes(auth)) {
+  console.error('MC_AUTH must be either "offline" or "microsoft".');
+  process.exit(1);
+}
+if (auth === "offline") {
+  console.warn("OFFLINE AUTH: the server must have online-mode=false. Names are not cryptographically verified; protect the bot name with server-side access controls.");
+}
+
 const relationships = new RelationshipStore();
 const ownerNames = new Set((process.env.BOT_OWNER_NAMES || "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean));
 const bot = mineflayer.createBot({
   host: process.env.MC_HOST,
   port: Number(process.env.MC_PORT || 25565),
   username: process.env.MC_USERNAME,
-  auth: process.env.MC_AUTH || "microsoft",
+  auth,
   version: process.env.MC_VERSION || "26.3"
 });
 
