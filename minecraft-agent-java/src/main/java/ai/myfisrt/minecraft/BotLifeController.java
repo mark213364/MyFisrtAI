@@ -76,6 +76,7 @@ final class BotLifeController {
         nextMemorySaveTick = plugin.getServer().getCurrentTick() + MEMORY_SAVE_INTERVAL_TICKS;
         scanYaw = player.getLocation().getYaw();
         scanStep = 0;
+        waitingForRespawn = false;
         task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> tick(player), 20L, 5L);
         plugin.getLogger().info("Autonomous wandering enabled for " + player.getName());
     }
@@ -418,10 +419,37 @@ final class BotLifeController {
         }
     }
 
+    private boolean waitingForRespawn;
+
     private void tick(Player player) {
-        if (!player.isOnline() || player.isDead()) {
+        if (!player.isOnline()) {
             stop();
             return;
+        }
+        // Keep the repeating task alive while a fake player is dead. Cancelling it
+        // here permanently disabled movement after the first death.
+        if (player.isDead()) {
+            waitingForRespawn = true;
+            player.setSprinting(false);
+            return;
+        }
+        if (waitingForRespawn) {
+            waitingForRespawn = false;
+            destination = null;
+            routeTarget = null;
+            route.clear();
+            routeIndex = 0;
+            lastPosition = player.getLocation().clone();
+            lastProgressTick = plugin.getServer().getCurrentTick();
+            nextScanTick = 0L;
+            nextHarvestTick = 0L;
+            nextMineTick = 0L;
+            nextCombatTick = 0L;
+            treeAnchor = null;
+            harvestedLogs = 0;
+            player.setSprinting(false);
+            player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
+            plugin.getLogger().info("Fake player respawned; autonomous controller resumed for " + player.getName());
         }
 
         collectNearbyDrops(player);
