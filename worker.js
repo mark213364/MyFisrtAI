@@ -467,31 +467,31 @@ async function processUpdate(update, env) {
         await sendMessage("⛔ Управление Minecraft-ботом доступно только владельцу.");
         return new Response("OK", { status: 200 });
       }
-      const nickMatch = userText.match(/^\/minecraft\s+nick\s+([A-Za-z0-9_]{3,16})$/i);
-      if (/^\/minecraft\s+nick\b/i.test(userText)) {
-        if (!nickMatch) {
-          await sendMessage("⚠️ Ник должен содержать 3–16 символов: латинские буквы, цифры или _. Например: <code>/minecraft nick MyFisrtAI</code>");
-          return new Response("OK", { status: 200 });
-        }
-        const nickname = nickMatch[1];
+      const nickMatch = userText.match(/^\\/minecraft\\s+nick\\s+([A-Za-z0-9_]{3,16})$/i);
+      if (/^\\/minecraft\\s+nick\\b/i.test(userText)) {
+        if (!nickMatch) { await sendMessage("⚠️ Ник должен содержать 3–16 символов: латинские буквы, цифры или _."); return new Response("OK",{status:200}); }
+        const nickname=nickMatch[1];
         try {
-          await env.DB.prepare("INSERT INTO minecraft_bot_settings (id, owner_telegram_id, nickname, enabled) VALUES (1, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET owner_telegram_id=excluded.owner_telegram_id, nickname=excluded.nickname, updated_at=CURRENT_TIMESTAMP").bind(MINECRAFT_OWNER_ID, nickname).run();
-          await sendMessage("✅ Ник Minecraft-игрока сохранён: <code>" + escapeHtml(nickname) + "</code>\n\nПодключение и запуск пока не включены: сначала подключим защищённый канал между Worker и Node.js-агентом.");
-        } catch (e) {
-          console.error("Minecraft settings save failed:", e.message);
-          await sendMessage("⚠️ Не удалось сохранить ник в базе данных.");
-        }
-        return new Response("OK", { status: 200 });
+          await env.DB.prepare("INSERT INTO minecraft_bot_settings (id,owner_telegram_id,nickname,enabled) VALUES (1,?,?,0) ON CONFLICT(id) DO UPDATE SET owner_telegram_id=excluded.owner_telegram_id,nickname=excluded.nickname,updated_at=CURRENT_TIMESTAMP").bind(MINECRAFT_OWNER_ID,nickname).run();
+          await sendMessage("✅ Ник сохранён: <code>"+escapeHtml(nickname)+"</code>");
+        } catch(e) { console.error("Minecraft settings save failed:",e.message); await sendMessage("⚠️ Не удалось сохранить ник."); }
+        return new Response("OK",{status:200});
       }
+      const actionMatch=userText.match(/^\\/minecraft\\s+(start|stop|status)$/i);
       try {
-        const settings = await env.DB.prepare("SELECT nickname, enabled, updated_at FROM minecraft_bot_settings WHERE id=1 AND owner_telegram_id=?").bind(MINECRAFT_OWNER_ID).first();
-        const nickname = settings?.nickname || "MyFisrtAI (по умолчанию)";
-        await sendMessage("⛏️ <b>Minecraft Control</b>\n\nИгрок: <code>" + escapeHtml(nickname) + "</code>\nСостояние: " + (settings?.enabled ? "включён" : "не запущен") + "\n\nЧтобы изменить ник, отправь:\n<code>/minecraft nick НовыйНик</code>\n\nЗапуск станет доступен после подключения Node.js-агента к защищённому API.");
-      } catch (e) {
-        console.error("Minecraft settings read failed:", e.message);
-        await sendMessage("⚠️ Не удалось прочитать настройки Minecraft.");
-      }
-      return new Response("OK", { status: 200 });
+        if(actionMatch && actionMatch[1].toLowerCase()!=="status") {
+          const enabled=actionMatch[1].toLowerCase()==="start"?1:0;
+          await env.DB.prepare("INSERT INTO minecraft_bot_settings(id,owner_telegram_id,nickname,enabled) VALUES(1,?,'MyFisrtAI',?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP").bind(MINECRAFT_OWNER_ID,enabled).run();
+        }
+        const settings=await env.DB.prepare("SELECT nickname,enabled FROM minecraft_bot_settings WHERE id=1 AND owner_telegram_id=?").bind(MINECRAFT_OWNER_ID).first();
+        const agent=await env.DB.prepare("SELECT status,last_seen,message FROM minecraft_agent_state WHERE id=1").first();
+        const nickname=settings?.nickname||"MyFisrtAI";
+        const enabled=!!settings?.enabled;
+        const status=agent?.status||"нет связи";
+        const labels={online:"в игре",connecting:"подключается",offline:"не запущен",error:"ошибка"};
+        await sendMessage("⛏️ <b>Minecraft Control</b>\\n\\nИгрок: <code>"+escapeHtml(nickname)+"</code>\\nЖелаемое состояние: "+(enabled?"запущен":"остановлен")+"\\nАгент: "+(labels[status]||escapeHtml(status))+(agent?.message?"\\nСообщение: "+escapeHtml(agent.message):"")+"\\n\\nКоманды:\\n<code>/minecraft nick НовыйНик</code>\\n<code>/minecraft start</code>\\n<code>/minecraft stop</code>\\n<code>/minecraft status</code>");
+      } catch(e) { console.error("Minecraft status failed:",e.message); await sendMessage("⚠️ Не удалось прочитать состояние Minecraft."); }
+      return new Response("OK",{status:200});
     }
 
     // ===== ФОТО =====
@@ -727,6 +727,23 @@ async function handlePluginApi(request, env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/minecraft/agent") {
+      const expected=env.MINECRAFT_AGENT_TOKEN;
+      const supplied=request.headers.get("Authorization")||"";
+      if(!expected || supplied !== "Bearer "+expected) return new Response("Unauthorized",{status:401,headers:{"Cache-Control":"no-store"}});
+      if(request.method==="GET") {
+        const row=await env.DB.prepare("SELECT nickname,enabled FROM minecraft_bot_settings WHERE id=1").first();
+        return Response.json({nickname:row?.nickname||"MyFisrtAI",enabled:!!row?.enabled,serverTime:new Date().toISOString()},{headers:{"Cache-Control":"no-store"}});
+      }
+      if(request.method==="POST") {
+        let body; try{body=await request.json();}catch{return new Response("Bad JSON",{status:400});}
+        const status=String(body.status||"").slice(0,20);
+        if(!["online","connecting","offline","error"].includes(status)) return new Response("Invalid status",{status:400});
+        await env.DB.prepare("UPDATE minecraft_agent_state SET status=?,last_seen=CURRENT_TIMESTAMP,nickname=?,message=? WHERE id=1").bind(status,String(body.nickname||"").slice(0,16),String(body.message||"").slice(0,200)).run();
+        return Response.json({ok:true},{headers:{"Cache-Control":"no-store"}});
+      }
+      return new Response("Method Not Allowed",{status:405});
+    }
     if (url.pathname === "/api/plugins") return handlePluginApi(request, env);
 
     if (request.method === "GET" && url.pathname.startsWith("/plugins")) {
