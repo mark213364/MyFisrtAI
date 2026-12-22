@@ -217,8 +217,11 @@ final class BotLifeController {
             Location approach = target.getLocation().clone().add(0.5, 0, 0.5)
                 .add(awayFromTree.normalize().multiply(1.6));
             if (isSafeStandingSpot(approach)) {
-                destination = approach;
-                routeTarget = null; // Rebuild the route to this new approach point on the next tick.
+                if (destination == null || destination.getWorld() != approach.getWorld()
+                    || destination.distanceSquared(approach) > 0.25) {
+                    destination = approach;
+                    routeTarget = null; // Rebuild only when the approach point actually changes.
+                }
             } else {
                 destination = null;
                 routeTarget = null;
