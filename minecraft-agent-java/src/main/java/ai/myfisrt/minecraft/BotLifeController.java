@@ -546,9 +546,10 @@ final class BotLifeController {
         long now = plugin.getServer().getCurrentTick();
         if (now < nextMineTick) return;
         Block target = null;
-        double best = 9.0;
-        for (int x = -3; x <= 3; x++) for (int y = -2; y <= 2; y++) for (int z = -3; z <= 3; z++) {
-            Block block = player.getLocation().getBlock().getRelative(x, y, z);
+        double best = 64.0;
+        Location here = player.getLocation();
+        for (int x = -8; x <= 8; x++) for (int y = -5; y <= 5; y++) for (int z = -8; z <= 8; z++) {
+            Block block = here.getBlock().getRelative(x, y, z);
             Material type = block.getType();
             boolean matches = switch (mineTarget) {
                 case "stone" -> type == Material.STONE || type == Material.COBBLESTONE
@@ -563,12 +564,33 @@ final class BotLifeController {
                 default -> false;
             };
             if (!matches) continue;
-            double distance = block.getLocation().add(0.5, 0.5, 0.5).distanceSquared(player.getLocation());
+            double distance = block.getLocation().add(0.5, 0.5, 0.5).distanceSquared(here);
             if (distance < best) { best = distance; target = block; }
         }
-        if (target == null) return;
+        if (target == null) {
+            nextMineTick = now + 40L;
+            return;
+        }
         int pickaxe = findTool(player, "_PICKAXE");
-        if (pickaxe < 0) return;
+        if (pickaxe < 0) {
+            nextMineTick = now + 40L;
+            return;
+        }
+        if (best > 9.0) {
+            Vector away = here.toVector().subtract(target.getLocation().toVector());
+            away.setY(0);
+            if (away.lengthSquared() < 0.01) away = new Vector(1, 0, 0);
+            Location approach = target.getLocation().clone().add(0.5, 0, 0.5)
+                .add(away.normalize().multiply(1.6));
+            if (isSafeStandingSpot(approach)
+                && (destination == null || destination.getWorld() != approach.getWorld()
+                    || destination.distanceSquared(approach) > 0.25)) {
+                destination = approach;
+                routeTarget = null;
+            }
+            nextMineTick = now + 10L;
+            return;
+        }
         player.getInventory().setHeldItemSlot(pickaxe);
         turnToward(player, target.getLocation().add(0.5, 0.5, 0.5));
         if (!readyToBreak(player, target, now, 28L)) return;
@@ -666,6 +688,7 @@ final class BotLifeController {
         // movement route. Previously this ran only after a route was selected,
         // so an idle bot could announce the task but never find a tree.
         if (woodTaskActive) harvestNearbyTree(player);
+        if (!mineTarget.isBlank()) mineNearbyResource(player);
 
         if (destination == null) {
             player.setSprinting(false);
@@ -713,8 +736,6 @@ final class BotLifeController {
             player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
             return;
         }
-
-        if (!mineTarget.isBlank()) mineNearbyResource(player);
 
         Location waypoint = route.get(routeIndex);
         // Aim toward the waypoint at eye level; aiming 0.8 blocks above its
