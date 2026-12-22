@@ -27,7 +27,8 @@ export function detectBotMention(message, botNickname) {
   const before = text.slice(0, match.index).trim();
   const after = text.slice(match.index + match[0].length).trim();
   const addressed = !before || /^(эй|ей|слушай|привет|хей|hey|hi|yo)[,!?.:;\\s]*$/i.test(before);
-  const remainder = [before, after].filter(Boolean).join(" ").slice(0, MAX_MESSAGE_LENGTH);
+  const cleanedBefore = addressed ? "" : before;
+  const remainder = [cleanedBefore, after].filter(Boolean).join(" ").replace(/^[,!?;:\\s]+|[,!?;:\\s]+$/g, "").slice(0, MAX_MESSAGE_LENGTH);
   return { mentioned: true, addressed, text: remainder || String(message ?? "").slice(0, MAX_MESSAGE_LENGTH) };
 }
 
