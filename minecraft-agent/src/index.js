@@ -3,6 +3,7 @@ import mineflayer from "@wp2508/mineflayer";
 import { pathfinder } from "mineflayer-pathfinder";
 import { RelationshipStore } from "./relationships.js";
 import { assessRetaliation } from "./policy.js";
+import { detectBotMention, PlayerChatContext } from "./chat-context.js";
 
 const required = ["MC_HOST", "MC_USERNAME"];
 for (const key of required) {
@@ -22,6 +23,7 @@ if (auth === "offline") {
 }
 
 const relationships = new RelationshipStore();
+const chatContext = new PlayerChatContext();
 const ownerNames = new Set((process.env.BOT_OWNER_NAMES || "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean));
 const bot = mineflayer.createBot({
   host: process.env.MC_HOST,
@@ -41,7 +43,15 @@ bot.once("spawn", () => {
 bot.on("chat", (username, message) => {
   if (!username || username === bot.username) return;
   const profile = relationships.get(username);
+  chatContext.add(username, message);
+  const mention = detectBotMention(message, bot.username);
   console.log(`[chat] <${username}> ${message.slice(0, 300)} | trust=${profile.trust} warmth=${profile.warmth} hostility=${profile.hostility}`);
+  if (mention.mentioned) {
+    const context = chatContext.recent(username, 6);
+    console.log(`[mention] ${username} mentioned ${bot.username}; addressed=${mention.addressed}; context=${JSON.stringify(context)}`);
+    // The future Gemini decision layer listens to this event. No automatic reply is sent yet.
+    bot.emit("addressedChat", { username, message, addressed: mention.addressed, request: mention.text, context });
+  }
 });
 
 bot.on("playerJoined", player => {
@@ -74,4 +84,4 @@ process.on("SIGINT", () => {
   process.exit(0);
 });
 
-export { bot, relationships, assessRetaliation, ownerNames };
+export { bot, relationships, assessRetaliation, ownerNames, chatContext };
