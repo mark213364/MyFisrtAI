@@ -7,3 +7,7 @@ gemini-api-key: ""
 gemini-model: "gemini-3.5-flash-lite"
 poll-seconds: 10
 default-nickname: "MyFisrtAI"
+
+# Conservative autonomous roaming: look around and walk on safe ground only.
+autonomy:
+  enabled: true
