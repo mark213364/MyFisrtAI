@@ -188,6 +188,15 @@ final class BotLifeController {
                 nextMineTick = 0L;
             }
             case "INVENTORY" -> bot.chat("В инвентаре: " + inventorySummary(bot) + ".");
+            case "CRAFT" -> {
+                craftStarterKit(bot);
+                bot.chat("Проверил ресурсы и изготовил доступные базовые инструменты.");
+            }
+            case "SLEEP" -> {
+                trySleep(bot);
+                if (bot.isSleeping()) bot.chat("Лёг спать.");
+                else bot.chat("Поблизости не нашёл подходящую кровать или сейчас нельзя спать.");
+            }
             case "EQUIP" -> {
                 Material wanted = materialFromName(decision.target());
                 if (wanted == null) { bot.chat("Не понял, какой предмет надеть."); break; }
@@ -343,8 +352,8 @@ final class BotLifeController {
         if (target == null) return;
         int weapon = findWeapon(player);
         if (weapon >= 0) player.getInventory().setHeldItemSlot(weapon);
-        player.lookAt(target.getLocation().add(0, 0.8, 0), LookAnchor.EYES);
-        if (player.getLocation().distanceSquared(target.getLocation()) <= 9.0) {
+        turnToward(player, target.getLocation().clone().add(0, 0.8, 0));
+        if (player.getLocation().distanceSquared(target.getLocation()) <= 10.24) {
             player.swingMainHand();
             player.attack(target);
             nextCombatTick = plugin.getServer().getCurrentTick() + 12L;
@@ -397,12 +406,12 @@ final class BotLifeController {
         if (findWeapon(player) < 0 && count(player, plank) >= 2 && count(player, Material.STICK) >= 1) {
             craftPattern(player, Material.WOODEN_SWORD, plank, 2, 1);
         }
-        if (findTool(player, "_PICKAXE") >= 0 && count(player, Material.COBBLESTONE) >= 3
-            && count(player, Material.STICK) >= 2 && findTool(player, "_PICKAXE") == findWoodenPickaxe(player)) {
+        if (findWoodenPickaxe(player) >= 0 && findMaterial(player, Material.STONE_PICKAXE) < 0
+            && count(player, Material.COBBLESTONE) >= 3 && count(player, Material.STICK) >= 2) {
             craftPattern(player, Material.STONE_PICKAXE, Material.COBBLESTONE, 3, 2);
         }
-        if (findTool(player, "_AXE") >= 0 && count(player, Material.COBBLESTONE) >= 3
-            && count(player, Material.STICK) >= 2 && findWoodenAxe(player) >= 0) {
+        if (findWoodenAxe(player) >= 0 && findMaterial(player, Material.STONE_AXE) < 0
+            && count(player, Material.COBBLESTONE) >= 3 && count(player, Material.STICK) >= 2) {
             craftPattern(player, Material.STONE_AXE, Material.COBBLESTONE, 3, 2);
         }
         if (count(player, Material.IRON_INGOT) >= 3 && count(player, Material.STICK) >= 2
@@ -572,6 +581,11 @@ final class BotLifeController {
 
         collectNearbyDrops(player);
         eatIfHungry(player);
+
+        // Survival reactions are independent from the current task: even a
+        // stopped/following bot must notice nearby monsters and defend itself.
+        if (fleeHostiles(player)) return;
+        performCombat(player);
         if (mode == Mode.STOPPED) return;
         if (mode == Mode.FOLLOW) {
             Player target = Bukkit.getPlayerExact(followTarget);
@@ -658,7 +672,8 @@ final class BotLifeController {
 
         // Re-check the next step so the bot does not deliberately walk into
         // a wall, liquid, a hole, or outside the world border.
-        boolean sprint = direction.lengthSquared() > 9.0 && player.isOnGround()
+        double remainingDistance = player.getLocation().distanceSquared(destination);
+        boolean sprint = remainingDistance > 16.0 && player.isOnGround()
             && player.getFoodLevel() > 6 && player.getHealth() > 8.0;
         player.setSprinting(sprint);
         Vector velocity = direction.normalize().multiply(sprint ? WALK_SPEED * 1.45 : WALK_SPEED);
