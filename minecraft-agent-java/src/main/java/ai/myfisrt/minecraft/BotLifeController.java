@@ -98,52 +98,50 @@ final class BotLifeController {
     private String followTarget = "";
     private Location home;
 
-    void handleCommand(Player sender, String raw) {
-        if (raw == null) return;
+    boolean handleCommand(Player sender, String raw) {
+        if (raw == null) return false;
         String message = raw.toLowerCase(java.util.Locale.ROOT);
         Player bot = Bukkit.getPlayerExact(BotController.currentNickname());
-        if (bot == null || !bot.isOnline()) return;
+        if (bot == null || !bot.isOnline()) return false;
         if (message.matches(".*\\b(стоп|стой|остановись|хватит)\\b.*")) {
             mode = Mode.STOPPED; destination = null; route.clear();
             bot.setSprinting(false); bot.setVelocity(new Vector(0, 0, 0));
-            bot.chat("Хорошо, остановился."); return;
+            bot.chat("Хорошо, остановился."); return true;
         }
-        if (message.matches(".*\\b(следуй|иди за мной|за мной|follow)\\b.*")) {
+        if (message.matches(".*\\b(следуй|иди за мной|за мной|follow)\\b.*")
+            || message.matches(".*\\b(ко мне|иди сюда|подойди)\\b.*")) {
             mode = Mode.FOLLOW; followTarget = sender.getName();
-            bot.chat("Иду за тобой."); return;
+            destination = sender.getLocation().clone(); route.clear(); routeTarget = null;
+            bot.chat("Иду к тебе и буду держаться рядом."); return true;
         }
         if (message.matches(".*\\b(исследуй|гуляй|броди|исследование)\\b.*")) {
             mode = Mode.WANDER; destination = null; route.clear();
-            bot.chat("Продолжаю исследовать мир."); return;
+            bot.chat("Продолжаю исследовать мир."); return true;
         }
         if (message.matches(".*\\b(вернись домой|домой возвращайся|иди домой)\\b.*")) {
             if (home != null && home.getWorld() == bot.getWorld()) {
                 mode = Mode.WANDER; destination = home.clone(); route.clear(); routeTarget = null;
                 bot.chat("Возвращаюсь домой.");
             } else bot.chat("Я ещё не знаю, где мой дом. Скажи «запомни дом».");
-            return;
+            return true;
         }
         if (message.matches(".*\\b(запомни дом|это мой дом|установи дом)\\b.*")) {
-            home = sender.getLocation().clone();
-            saveHome();
-            bot.chat("Запомнил это место как дом."); return;
+            home = sender.getLocation().clone(); saveHome();
+            bot.chat("Запомнил это место как дом."); return true;
         }
-        if (message.matches(".*\\b(ко мне|иди сюда|подойди)\\b.*")) {
-            mode = Mode.FOLLOW; followTarget = sender.getName();
-            destination = sender.getLocation().clone(); route.clear();
-            bot.chat("Сейчас подойду."); return;
-        }
-        if (message.matches(".*\\b(дерево|древесин|бревна|брёвна)\\b.*")) {
-            mode = Mode.WANDER; destination = null; route.clear();
-            bot.chat("Поищу деревья и попробую добыть древесину."); return;
-        }
-        if (message.matches(".*\\b(домой возвращайся|вернись домой)\\b.*") && home != null) {
-            mode = Mode.WANDER; destination = home.clone(); route.clear();
-            bot.chat("Возвращаюсь домой."); return;
+        if (message.matches(".*\\b(дерево|древесин|бревна|брёвна|сруби|добудь)\\b.*")) {
+            mode = Mode.WANDER; destination = null; route.clear(); routeTarget = null;
+            bot.chat("Поищу ближайшее дерево и попробую добыть древесину. Точный вид и количество пока не гарантирую.");
+            return true;
         }
         if (message.matches(".*\\b(инвентарь|что у тебя)\\b.*")) {
-            bot.chat("В инвентаре: " + inventorySummary(bot) + "."); return;
+            bot.chat("В инвентаре: " + inventorySummary(bot) + "."); return true;
         }
+        if (message.matches(".*\\b(броню|надень|экипируй|атакуй|убей|защити|передай|дай мне)\\b.*")) {
+            bot.chat("Я пока не умею надёжно выполнять эту команду. Не буду делать вид, что выполнил её.");
+            return true;
+        }
+        return false;
     }
 
     private String inventorySummary(Player player) {
