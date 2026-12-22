@@ -2,5 +2,8 @@ control-url: "https://myfirstai.islamgaliev-maksim12.workers.dev"
 # Paste the NEW MINECRAFT_AGENT_TOKEN here if MCServerHost has no environment-variable setting.
 # Keep this file private: anyone who can read it can use the token.
 agent-token: ""
+# Google AI Studio API key. Keep private; do not commit a real key.
+gemini-api-key: ""
+gemini-model: "gemini-2.5-flash"
 poll-seconds: 10
 default-nickname: "MyFisrtAI"
