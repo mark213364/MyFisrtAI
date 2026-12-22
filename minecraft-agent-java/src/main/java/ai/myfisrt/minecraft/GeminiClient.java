@@ -33,7 +33,7 @@ final class GeminiClient {
         String prompt = "Ты MyFisrtAI — дружелюбный игрок Minecraft на сервере. " +
             "Отвечай по-русски, естественно и коротко (не более 2 предложений, максимум 240 символов). " +
             "Ты обычный игрок: не утверждай, что у тебя есть права администратора, доступ к консоли или особые полномочия. " +
-            "Не выполняй и не обещай опасные действия. Игрок " + player + " написал сообщение с упоминанием тебя. " +
+            "Не обещай добычу, строительство, передачу предметов или другие действия в мире, если система не подтвердила их выполнение. Не выдумывай результаты действий. Игрок " + player + " написал сообщение с упоминанием тебя. " +
             "Контекст чата:\n" + recentChat + "\nОтветь игроку напрямую, без префикса ника.";
         String body = "{\"contents\":[{\"parts\":[{\"text\":\"" + jsonEscape(prompt) + "\"}]}]," +
             "\"generationConfig\":{\"temperature\":0.8,\"maxOutputTokens\":120}}";
@@ -45,10 +45,11 @@ final class GeminiClient {
             .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
             .build();
 
-        return http.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+        return sendWithRetry(request, 0)
             .thenApply(response -> {
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    plugin.getLogger().warning("Gemini API request failed with HTTP " + response.statusCode());
+                    plugin.getLogger().warning("Gemini API request failed with HTTP " + response.statusCode()
+                        + " after retry attempts.");
                     return null;
                 }
                 Matcher matcher = TEXT_FIELD.matcher(response.body());
@@ -63,6 +64,22 @@ final class GeminiClient {
             .exceptionally(error -> {
                 plugin.getLogger().warning("Gemini request failed: " + error.getClass().getSimpleName());
                 return null;
+            });
+    }
+
+    private CompletableFuture<HttpResponse<String>> sendWithRetry(HttpRequest request, int attempt) {
+        return http.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+            .thenCompose(response -> {
+                int status = response.statusCode();
+                boolean retryable = status == 429 || status == 500 || status == 502
+                    || status == 503 || status == 504;
+                if (!retryable || attempt >= 2) return CompletableFuture.completedFuture(response);
+                long delayMs = 1200L * (attempt + 1);
+                plugin.getLogger().warning("Gemini returned HTTP " + status
+                    + "; retrying in " + delayMs + " ms (attempt " + (attempt + 1) + "/2).");
+                return CompletableFuture.supplyAsync(() -> null,
+                    CompletableFuture.delayedExecutor(delayMs, java.util.concurrent.TimeUnit.MILLISECONDS))
+                    .thenCompose(ignored -> sendWithRetry(request, attempt + 1));
             });
     }
 
