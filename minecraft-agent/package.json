@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@wp2508/mineflayer": "4.42.10",
-    "mineflayer-pathfinder": "^2.4.5"
+    "mineflayer-pathfinder": "^2.4.5",
+    "dotenv": "^16.4.7"
   },
   "engines": {
     "node": ">=20"
