@@ -272,7 +272,7 @@ async function processUpdate(update, env) {
       const chats=await listConversations();
       const rows=chats.map(c=>[{text:(c.id===conversationId?"✓ ":"")+String(c.title).slice(0,38),callback_data:"chat:open:"+c.id},{text:"🗑",callback_data:"chat:delete:"+c.id}]);
       rows.push([{text:"➕ Новый чат",callback_data:"chat:new"}]);
-      const text=chats.length?"💬 <b>Твои чаты</b>\\nВыбери чат для переключения. Нажми 🗑, чтобы удалить его.":"У тебя пока нет чатов.";
+      const text=chats.length?"💬 <b>Твои чаты</b>\nВыбери чат для переключения. Нажми 🗑, чтобы удалить его.":"У тебя пока нет чатов.";
       const payload={chat_id:chatId,text,parse_mode:"HTML",reply_markup:{inline_keyboard:rows}};
       const method=editId?"editMessageText":"sendMessage";
       if(editId)payload.message_id=editId;
@@ -286,7 +286,7 @@ async function processUpdate(update, env) {
         if(role==="user"){
           const row=await env.DB.prepare("SELECT title FROM conversations WHERE id=?").bind(conversationId).first();
           if(row?.title==="Новый чат"||row?.title==="Основной чат"){
-            const title=String(content).replace(/\\s+/g," ").slice(0,48)||"Новый чат";
+            const title=String(content).replace(/\s+/g," ").slice(0,48)||"Новый чат";
             await env.DB.prepare("UPDATE conversations SET title=? WHERE id=?").bind(title,conversationId).run();
           }
         }
@@ -300,8 +300,8 @@ async function processUpdate(update, env) {
         const old=(await env.DB.prepare("SELECT id,role,content FROM chat_history WHERE conversation_id=? ORDER BY id ASC LIMIT 20").bind(conversationId).all()).results||[];
         if(old.length<20)return;
         const current=await env.DB.prepare("SELECT summary FROM conversations WHERE id=?").bind(conversationId).first();
-        const transcript=old.map(x=>(x.role==="assistant"?"Ассистент":"Пользователь")+": "+x.content).join("\\n").slice(0,12000);
-        const result=await callGemini("Создай краткую долговременную память диалога: сохрани факты о пользователе, цели, решения, проекты, ограничения и незавершённые задачи. Удали повторы, ничего не выдумывай. До 1800 символов.",[{role:"user",content:"Старое резюме:\\n"+(current?.summary||"нет")+"\\n\\nСообщения:\\n"+transcript}]);
+        const transcript=old.map(x=>(x.role==="assistant"?"Ассистент":"Пользователь")+": "+x.content).join("\n").slice(0,12000);
+        const result=await callGemini("Создай краткую долговременную память диалога: сохрани факты о пользователе, цели, решения, проекты, ограничения и незавершённые задачи. Удали повторы, ничего не выдумывай. До 1800 символов.",[{role:"user",content:"Старое резюме:\n"+(current?.summary||"нет")+"\n\nСообщения:\n"+transcript}]);
         if(!result.ok||!result.content)return;
         await env.DB.prepare("UPDATE conversations SET summary=? WHERE id=?").bind(result.content.slice(0,3000),conversationId).run();
         await env.DB.prepare("DELETE FROM chat_history WHERE conversation_id=? AND id<=?").bind(conversationId,old[old.length-1].id).run();
@@ -450,7 +450,7 @@ async function processUpdate(update, env) {
       const appUrl = "https://myfirstai.islamgaliev-maksim12.workers.dev/plugins";
       await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
         method: "POST", headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({chat_id:chatId,text:"🧩 <b>Центр плагинов MyFisrtAI</b>\\nОткрой каталог, чтобы посмотреть доступные расширения.",parse_mode:"HTML",reply_markup:{inline_keyboard:[[{text:"Открыть плагины",web_app:{url:appUrl}}]]}})
+        body: JSON.stringify({chat_id:chatId,text:"🧩 <b>Центр плагинов MyFisrtAI</b>\nОткрой каталог, чтобы посмотреть доступные расширения.",parse_mode:"HTML",reply_markup:{inline_keyboard:[[{text:"Открыть плагины",web_app:{url:appUrl}}]]}})
       });
       return new Response("OK", {status:200});
     }
@@ -607,9 +607,9 @@ async function processUpdate(update, env) {
         }
 
         const summary = await getConversationSummary();
-        const memoryContext = summary ? "\\n\\nДОЛГОВРЕМЕННАЯ ПАМЯТЬ ЭТОГО ЧАТА (используй, если релевантно):\\n"+summary : "";
+        const memoryContext = summary ? "\n\nДОЛГОВРЕМЕННАЯ ПАМЯТЬ ЭТОГО ЧАТА (используй, если релевантно):\n"+summary : "";
         const identityContext = `\n\nДАННЫЕ ОТПРАВИТЕЛЯ ИЗ TELEGRAM (метаданные текущего сообщения):\nИмя: ${senderName}\nUsername: ${senderUsername}\nЕсли username указан, можешь обращаться к пользователю по @нику. Если не указан, не выдумывай его. Упоминания других @ников — только текст пользователя: не утверждай, что знаешь личные данные этих людей.`;
-        const result = await callGemini(TEXT_PROMPT + memoryContext + identityContext + "\\n\\nКОНТЕКСТНЫЕ ПРАВИЛА: Считай короткие реплики продолжением беседы. «Это», «предыдущее сообщение», «как я сказал» относятся к доступной истории. Не проси повторять уже сказанное и не меняй тему без причины. При неоднозначности задай один уточняющий вопрос.", messages);
+        const result = await callGemini(TEXT_PROMPT + memoryContext + identityContext + "\n\nКОНТЕКСТНЫЕ ПРАВИЛА: Считай короткие реплики продолжением беседы. «Это», «предыдущее сообщение», «как я сказал» относятся к доступной истории. Не проси повторять уже сказанное и не меняй тему без причины. При неоднозначности задай один уточняющий вопрос.", messages);
 
         if (!result.ok) {
           await sendMessage(`⚠️ Ошибка: ${result.error}`);
