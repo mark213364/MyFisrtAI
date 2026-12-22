@@ -342,24 +342,81 @@ final class BotLifeController {
     private long nextMineTick;
     private long nextJumpTick;
 
-    private void performCombat(Player player) {
-        if (plugin.getServer().getCurrentTick() < nextCombatTick) return;
+    private boolean performCombat(Player player) {
         org.bukkit.entity.LivingEntity target = null;
-        double best = 16.0;
-        for (org.bukkit.entity.Entity entity : player.getNearbyEntities(3.2, 2.5, 3.2)) {
+        double best = 64.0;
+        for (org.bukkit.entity.Entity entity : player.getNearbyEntities(8.0, 4.0, 8.0)) {
             if (!(entity instanceof org.bukkit.entity.Monster monster) || monster.isDead()) continue;
-            double d = monster.getLocation().distanceSquared(player.getLocation());
-            if (d < best) { best = d; target = monster; }
+            double distance = monster.getLocation().distanceSquared(player.getLocation());
+            if (distance < best) { best = distance; target = monster; }
         }
-        if (target == null) return;
+        if (target == null) return false;
+
         int weapon = findWeapon(player);
+        if (weapon < 0) weapon = findTool(player, "_AXE");
         if (weapon >= 0) player.getInventory().setHeldItemSlot(weapon);
-        turnToward(player, target.getLocation().clone().add(0, 0.8, 0));
-        if (player.getLocation().distanceSquared(target.getLocation()) <= 10.24) {
+        Location aim = target.getLocation().clone().add(0, 0.8, 0);
+        turnToward(player, aim);
+
+        // Close distance instead of staring at a monster just outside melee reach.
+        if (best > 8.0) {
+            Vector chase = target.getLocation().toVector().subtract(player.getLocation().toVector());
+            chase.setY(0);
+            if (chase.lengthSquared() > 0.01) {
+                boolean sprint = best > 20.0 && player.getFoodLevel() > 6;
+                player.setSprinting(sprint);
+                player.setVelocity(chase.normalize().multiply(sprint ? 0.25 : 0.17)
+                    .setY(player.getVelocity().getY()));
+            }
+            return true;
+        }
+
+        player.setSprinting(false);
+        long now = plugin.getServer().getCurrentTick();
+        if (now >= nextCombatTick) {
             player.swingMainHand();
             player.attack(target);
-            nextCombatTick = plugin.getServer().getCurrentTick() + 12L;
+            nextCombatTick = now + 10L;
         }
+        return true;
+    }
+
+    private void autoEquipArmor(Player player) {
+        String[] suffixes = {"_HELMET", "_CHESTPLATE", "_LEGGINGS", "_BOOTS"};
+        ItemStack[] worn = {player.getInventory().getHelmet(), player.getInventory().getChestplate(),
+            player.getInventory().getLeggings(), player.getInventory().getBoots()};
+        for (int piece = 0; piece < suffixes.length; piece++) {
+            int bestSlot = -1;
+            int bestScore = armorScore(worn[piece] == null ? Material.AIR : worn[piece].getType());
+            for (int slot = 0; slot < 36; slot++) {
+                ItemStack item = player.getInventory().getItem(slot);
+                if (item == null || !item.getType().name().endsWith(suffixes[piece])) continue;
+                int score = armorScore(item.getType());
+                if (score > bestScore) { bestScore = score; bestSlot = slot; }
+            }
+            if (bestSlot < 0) continue;
+            ItemStack replacement = player.getInventory().getItem(bestSlot).clone();
+            ItemStack old = worn[piece];
+            switch (piece) {
+                case 0 -> player.getInventory().setHelmet(replacement);
+                case 1 -> player.getInventory().setChestplate(replacement);
+                case 2 -> player.getInventory().setLeggings(replacement);
+                case 3 -> player.getInventory().setBoots(replacement);
+                default -> { }
+            }
+            player.getInventory().setItem(bestSlot, old);
+        }
+    }
+
+    private int armorScore(Material material) {
+        String name = material.name();
+        if (name.startsWith("NETHERITE_")) return 6;
+        if (name.startsWith("DIAMOND_")) return 5;
+        if (name.startsWith("IRON_")) return 4;
+        if (name.startsWith("CHAINMAIL_")) return 3;
+        if (name.startsWith("GOLDEN_")) return 2;
+        if (name.startsWith("LEATHER_") || name.equals("TURTLE_HELMET")) return 1;
+        return 0;
     }
 
     private int findWeapon(Player player) {
@@ -583,11 +640,12 @@ final class BotLifeController {
 
         collectNearbyDrops(player);
         eatIfHungry(player);
+        autoEquipArmor(player);
 
         // Survival reactions are independent from the current task: even a
         // stopped/following bot must notice nearby monsters and defend itself.
         if (fleeHostiles(player)) return;
-        performCombat(player);
+        if (performCombat(player)) return;
         if (mode == Mode.STOPPED) return;
         if (mode == Mode.FOLLOW) {
             Player target = Bukkit.getPlayerExact(followTarget);
