@@ -11,3 +11,6 @@ default-nickname: "MyFisrtAI"
 # Conservative autonomous roaming: look around and walk on safe ground only.
 autonomy:
   enabled: true
+  harvest-trees: true
+  harvest-radius: 5
+  max-logs-per-tree: 12
