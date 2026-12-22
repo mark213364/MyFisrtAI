@@ -113,7 +113,14 @@ final class BotLifeController {
             mode = Mode.WANDER; destination = null; route.clear();
             bot.chat("Продолжаю исследовать мир."); return;
         }
-        if (message.matches(".*\\b(домой|запомни дом|это мой дом)\\b.*")) {
+        if (message.matches(".*\\b(вернись домой|домой возвращайся|иди домой)\\b.*")) {
+            if (home != null && home.getWorld() == bot.getWorld()) {
+                mode = Mode.WANDER; destination = home.clone(); route.clear(); routeTarget = null;
+                bot.chat("Возвращаюсь домой.");
+            } else bot.chat("Я ещё не знаю, где мой дом. Скажи «запомни дом».");
+            return;
+        }
+        if (message.matches(".*\\b(запомни дом|это мой дом|установи дом)\\b.*")) {
             home = sender.getLocation().clone();
             saveHome();
             bot.chat("Запомнил это место как дом."); return;
