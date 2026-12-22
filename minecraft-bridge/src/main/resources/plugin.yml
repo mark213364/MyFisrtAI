@@ -1,0 +1,6 @@
+name: MyFisrtAI-Bridge
+version: ${version}
+main: io.github.mark213364.bridge.MyFisrtAIBridge
+api-version: '26.3'
+description: Optional supervisor for the MyFisrtAI Node.js Minecraft agent
+author: mark213364
