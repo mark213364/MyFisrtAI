@@ -23,7 +23,7 @@ final class GeminiClient {
     GeminiClient(JavaPlugin plugin, String apiKey) {
         this.plugin = plugin;
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        this.model = plugin.getConfig().getString("gemini-model", "gemini-2.5-flash").trim();
+        this.model = plugin.getConfig().getString("gemini-model", "gemini-3.5-flash-lite").trim();
     }
 
     boolean isConfigured() { return !apiKey.isBlank(); }
