@@ -68,6 +68,10 @@ public final class MyFisrtAIBridge extends JavaPlugin {
             if (!directory.isAbsolute()) directory = getServer().getWorldContainer().toPath().resolve(workingDirectory);
             directory = directory.normalize();
             Path script = directory.resolve(entrypoint).normalize();
+            if (!script.startsWith(directory)) {
+                getLogger().severe("Agent entrypoint must stay inside the configured working directory.");
+                return;
+            }
 
             if (!Files.isDirectory(directory) || !Files.isRegularFile(script)) {
                 getLogger().severe("Agent files not found. Expected working directory " + directory
