@@ -748,7 +748,6 @@ final class BotLifeController {
         // Scan bookkeeping only. Do not snap the player's head around while
         // choosing a destination; movement steering handles smooth rotation.
         scanStep++;
-        if (scanStep >= 7) scanStep = 0;
     }
 
     private String areaKey(Location location) {
