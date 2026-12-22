@@ -257,29 +257,65 @@ final class BotLifeController {
     }
 
     private void craftStarterKit(Player player) {
-        // Conservative inventory-only crafting: ingredients are consumed only when
-        // a complete vanilla-equivalent recipe is present. No permissions are bypassed.
-        craftOne(player, Material.CRAFTING_TABLE, new Material[]{Material.OAK_PLANKS}, new int[]{4});
-        craftOne(player, Material.STICK, new Material[]{Material.OAK_PLANKS}, new int[]{2});
+        // Convert gathered logs into planks, then craft a basic kit from inventory.
+        for (int slot = 0; slot < player.getInventory().getStorageContents().length; slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item == null) continue;
+            String name = item.getType().name();
+            String plankName = name.endsWith("_LOG") ? name.replace("_LOG", "_PLANKS")
+                : (name.endsWith("_WOOD") ? name.replace("_WOOD", "_PLANKS") : "");
+            if (plankName.isEmpty()) continue;
+            try {
+                Material planks = Material.valueOf(plankName);
+                int logs = item.getAmount();
+                player.getInventory().setItem(slot, null);
+                player.getInventory().addItem(new ItemStack(planks, Math.min(64, logs * 4)));
+            } catch (IllegalArgumentException ignored) { }
+        }
         Material plank = firstAvailable(player, Material.OAK_PLANKS, Material.SPRUCE_PLANKS,
             Material.BIRCH_PLANKS, Material.JUNGLE_PLANKS, Material.ACACIA_PLANKS,
             Material.DARK_OAK_PLANKS, Material.MANGROVE_PLANKS, Material.CHERRY_PLANKS,
             Material.BAMBOO_PLANKS, Material.CRIMSON_PLANKS, Material.WARPED_PLANKS);
         if (plank == null) return;
-        Material stick = Material.STICK;
-        Material[] woods = {Material.WOODEN_AXE, Material.WOODEN_PICKAXE, Material.WOODEN_SHOVEL,
-            Material.WOODEN_SWORD, Material.WOODEN_HOE};
-        if (!hasAnyTool(player)) {
-            if (count(player, plank) >= 3 && count(player, stick) >= 2) {
-                craftPattern(player, Material.WOODEN_PICKAXE, plank, 3, 2);
-            }
+        if (count(player, Material.STICK) < 2 && count(player, plank) >= 2) {
+            consume(player, plank, 2);
+            player.getInventory().addItem(new ItemStack(Material.STICK, 4));
         }
-        if (count(player, plank) >= 3 && count(player, stick) >= 2 && !hasAxe(player)) {
+        if (count(player, Material.CRAFTING_TABLE) == 0 && count(player, plank) >= 4) {
+            consume(player, plank, 4);
+            player.getInventory().addItem(new ItemStack(Material.CRAFTING_TABLE));
+        }
+        if (!hasAnyTool(player) && count(player, plank) >= 3 && count(player, Material.STICK) >= 2) {
+            craftPattern(player, Material.WOODEN_PICKAXE, plank, 3, 2);
+        }
+        if (!hasAxe(player) && count(player, plank) >= 3 && count(player, Material.STICK) >= 2) {
             craftPattern(player, Material.WOODEN_AXE, plank, 3, 2);
         }
-        if (count(player, plank) >= 2 && count(player, stick) >= 1 && findWeapon(player) < 0) {
+        if (findWeapon(player) < 0 && count(player, plank) >= 2 && count(player, Material.STICK) >= 1) {
             craftPattern(player, Material.WOODEN_SWORD, plank, 2, 1);
         }
+        if (findTool(player, "_PICKAXE") >= 0 && count(player, Material.COBBLESTONE) >= 3
+            && count(player, Material.STICK) >= 2 && findTool(player, "_PICKAXE") == findWoodenPickaxe(player)) {
+            craftPattern(player, Material.STONE_PICKAXE, Material.COBBLESTONE, 3, 2);
+        }
+        if (findTool(player, "_AXE") >= 0 && count(player, Material.COBBLESTONE) >= 3
+            && count(player, Material.STICK) >= 2 && findWoodenAxe(player) >= 0) {
+            craftPattern(player, Material.STONE_AXE, Material.COBBLESTONE, 3, 2);
+        }
+        if (count(player, Material.IRON_INGOT) >= 3 && count(player, Material.STICK) >= 2
+            && findMaterial(player, Material.IRON_PICKAXE) < 0) {
+            craftPattern(player, Material.IRON_PICKAXE, Material.IRON_INGOT, 3, 2);
+        }
+    }
+
+    private int findWoodenPickaxe(Player player) { return findMaterial(player, Material.WOODEN_PICKAXE); }
+    private int findWoodenAxe(Player player) { return findMaterial(player, Material.WOODEN_AXE); }
+    private int findMaterial(Player player, Material material) {
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item != null && item.getType() == material) return slot;
+        }
+        return -1;
     }
 
     private boolean hasAnyTool(Player player) {
