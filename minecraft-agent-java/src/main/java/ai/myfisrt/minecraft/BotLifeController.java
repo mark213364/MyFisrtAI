@@ -45,6 +45,7 @@ final class BotLifeController {
     private int routeIndex;
     private Location routeTarget;
     private final Set<String> explored = new HashSet<>();
+    private final Map<String, Long> temporarilyBlocked = new HashMap<>();
     private long nextScanTick;
     private long nextMemorySaveTick;
     private float scanYaw;
@@ -112,17 +113,17 @@ final class BotLifeController {
             nextScanTick = now + SCAN_INTERVAL_TICKS;
             if (destination == null || route.isEmpty()) return;
         } else if (destination.getWorld() != player.getWorld()
-            || routeTarget == null || routeTarget.distanceSquared(destination) > 0.25
-            || isStuck(player)) {
-            player.setSprinting(false);
-            route = findRoute(player.getLocation(), destination);
-            routeTarget = destination.clone();
-            routeIndex = 0;
-            if (route.isEmpty()) {
-                destination = null;
-                routeTarget = null;
-                return;
+            || routeTarget == null || routeTarget.distanceSquared(destination) > 0.25) {
+            rebuildRoute(player, destination);
+            if (destination == null) return;
+        } else if (isStuck(player)) {
+            if (routeIndex < route.size()) {
+                temporarilyBlocked.put(key(route.get(routeIndex).getBlockX(),
+                    route.get(routeIndex).getBlockY(), route.get(routeIndex).getBlockZ()), now + 100L);
             }
+            plugin.getLogger().fine("Bot movement stalled; recalculating a route.");
+            rebuildRoute(player, destination);
+            if (destination == null) return;
         }
 
         if (player.getLocation().distanceSquared(destination) < 1.0) {
@@ -297,6 +298,8 @@ final class BotLifeController {
                     int z = current[2] + direction[1];
                     String nextKey = key(x, y, z);
                     if (visited.contains(nextKey)) continue;
+                    Long blockedUntil = temporarilyBlocked.get(nextKey);
+                    if (blockedUntil != null && blockedUntil > plugin.getServer().getCurrentTick()) continue;
                     Location candidate = new Location(world, x + 0.5, y, z + 0.5);
                     if (!isSafeStandingSpot(candidate)) continue;
                     if (Math.abs(x - origin[0]) > 14 || Math.abs(z - origin[2]) > 14) continue;
@@ -317,6 +320,19 @@ final class BotLifeController {
         }
         java.util.Collections.reverse(reversed);
         return reversed;
+    }
+
+    private void rebuildRoute(Player player, Location target) {
+        player.setSprinting(false);
+        route = findRoute(player.getLocation(), target);
+        routeTarget = target.clone();
+        routeIndex = 0;
+        lastPosition = player.getLocation().clone();
+        lastProgressTick = plugin.getServer().getCurrentTick();
+        if (route.isEmpty()) {
+            destination = null;
+            routeTarget = null;
+        }
     }
 
     private String key(int x, int y, int z) {
@@ -384,7 +400,12 @@ final class BotLifeController {
             lastProgressTick = tick;
             return false;
         }
-        return tick - lastProgressTick > 60L;
+        if (tick - lastProgressTick > 60L) {
+            lastPosition = current.clone();
+            lastProgressTick = tick;
+            return true;
+        }
+        return false;
     }
 
     private Location chooseDestination(Player player) {
@@ -411,6 +432,15 @@ final class BotLifeController {
         return pool.get(random.nextInt(pool.size()));
     }
 
+    private boolean isHazard(Material type) {
+        return type == Material.MAGMA_BLOCK || type == Material.CAMPFIRE
+            || type == Material.SOUL_CAMPFIRE || type == Material.CACTUS
+            || type == Material.SWEET_BERRY_BUSH || type == Material.FIRE
+            || type == Material.SOUL_FIRE || type == Material.WITHER_ROSE
+            || type == Material.POWDER_SNOW || type == Material.POINTED_DRIPSTONE
+            || type == Material.LAVA;
+    }
+
     private boolean isSafeStandingSpot(Location feet) {
         World world = feet.getWorld();
         if (world == null || !world.getWorldBorder().isInside(feet)) return false;
@@ -422,9 +452,7 @@ final class BotLifeController {
         Block head = world.getBlockAt(x, y + 1, z);
         if (!floor.getType().isSolid() || !body.isPassable() || !head.isPassable()) return false;
         Material floorType = floor.getType();
-        if (floorType == Material.MAGMA_BLOCK || floorType == Material.CAMPFIRE
-            || floorType == Material.SOUL_CAMPFIRE || floorType == Material.CACTUS
-            || floorType == Material.SWEET_BERRY_BUSH) return false;
-        return !body.isLiquid() && !head.isLiquid();
+        if (isHazard(floorType) || isHazard(body.getType()) || isHazard(head.getType())) return false;
+        return !floor.isLiquid() && !body.isLiquid() && !head.isLiquid();
     }
 }
