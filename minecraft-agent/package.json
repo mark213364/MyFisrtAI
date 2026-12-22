@@ -1,0 +1,17 @@
+{
+  "name": "myfirstai-minecraft-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node --check src/index.js && node --check src/relationships.js && node --check src/policy.js"
+  },
+  "dependencies": {
+    "@wp2508/mineflayer": "4.42.10",
+    "mineflayer-pathfinder": "^2.4.5"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
