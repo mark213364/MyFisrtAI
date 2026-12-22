@@ -48,6 +48,11 @@ final class ChatObserver implements Listener {
             lastReplyByPlayer.put(player, now);
         }
 
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Player sender = Bukkit.getPlayerExact(player);
+            if (sender != null && sender.isOnline()) plugin.botLife().handleCommand(sender, message);
+        });
+
         StringBuilder context = new StringBuilder();
         synchronized (history) {
             for (String line : history) context.append(player).append(": ").append(line).append("\n");
