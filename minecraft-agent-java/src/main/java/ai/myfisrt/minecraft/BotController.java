@@ -42,6 +42,7 @@ final class BotController {
             if (Bukkit.getPlayerExact(nickname) != null) {
                 plugin.reportStatus("online", "");
                 plugin.getLogger().info("Fake player is online: " + nickname);
+                plugin.botLife().start(Bukkit.getPlayerExact(nickname));
             } else {
                 plugin.reportStatus("error", "Spawn command was accepted but player is not visible in Bukkit yet.");
                 plugin.getLogger().warning("Fake player was not found after spawn request: " + nickname);
@@ -50,6 +51,7 @@ final class BotController {
     }
 
     void stop() {
+        if (plugin.botLife() != null) plugin.botLife().stop();
         if (!spawnRequested) return;
         Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "fp remove " + nickname);
         spawnRequested = false;
