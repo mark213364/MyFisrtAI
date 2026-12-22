@@ -9,6 +9,7 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
     private ControlClient controlClient;
     private BotController botController;
     private ChatObserver chatObserver;
+    private GeminiClient geminiClient;
 
     @Override
     public void onEnable() {
@@ -24,6 +25,7 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
         }
 
         controlClient = new ControlClient(this, token);
+        geminiClient = new GeminiClient(this, getConfig().getString("gemini-api-key", "").trim());
         botController = new BotController(this);
         chatObserver = new ChatObserver(this, botController);
 
@@ -31,6 +33,7 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimerAsynchronously(
             this, controlClient::poll, 20L, Math.max(20L, getConfig().getLong("poll-seconds", 10) * 20L)
         );
+        if (!geminiClient.isConfigured()) getLogger().warning("Gemini API key is missing. Chat replies are disabled until gemini-api-key is configured.");
         getLogger().info("MyFisrtAI Paper bridge enabled. Waiting for Telegram settings.");
     }
 
@@ -52,6 +55,8 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> controlClient.report(status, message));
         }
     }
+
+    GeminiClient gemini() { return geminiClient; }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
