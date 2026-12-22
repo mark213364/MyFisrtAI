@@ -219,15 +219,35 @@ final class BotLifeController {
         Vector escape = player.getLocation().toVector().subtract(threat.getLocation().toVector());
         escape.setY(0);
         if (escape.lengthSquared() < 0.01) escape = new Vector(1, 0, 0);
+        escape.normalize();
+
+        // Only jump when a one-block obstacle is actually blocking the escape
+        // direction and the space above it is safe. A constant small Y velocity
+        // caused repeated hopping without climbing.
+        double jumpY = player.getVelocity().getY();
+        if (player.isOnGround() && plugin.getServer().getCurrentTick() >= nextJumpTick) {
+            Location ahead = player.getLocation().clone().add(escape.clone().multiply(0.85));
+            Block obstacle = ahead.getBlock();
+            Location landing = new Location(player.getWorld(),
+                obstacle.getX() + 0.5, obstacle.getY() + 1.0, obstacle.getZ() + 0.5);
+            if (obstacle.getType().isSolid() && isSafeStandingSpot(landing)) {
+                jumpY = 0.42;
+                nextJumpTick = plugin.getServer().getCurrentTick() + 12L;
+            } else {
+                jumpY = 0.0;
+            }
+        }
         player.setSprinting(true);
-        player.setVelocity(escape.normalize().multiply(0.28).setY(player.isOnGround() ? 0.18 : player.getVelocity().getY()));
-        player.lookAt(threat.getLocation(), LookAnchor.EYES);
+        player.setVelocity(escape.multiply(0.28).setY(jumpY));
+        turnToward(player, player.getLocation().clone().add(escape.clone().multiply(2.0))
+            .add(0, player.getEyeHeight(), 0));
         return true;
     }
 
 
     private long nextCombatTick;
     private long nextMineTick;
+    private long nextJumpTick;
 
     private void performCombat(Player player) {
         if (plugin.getServer().getCurrentTick() < nextCombatTick) return;
@@ -525,7 +545,9 @@ final class BotLifeController {
         mineNearbyResource(player);
 
         Location waypoint = route.get(routeIndex);
-        Location eyeTarget = waypoint.clone().add(0, 0.8, 0);
+        // Aim toward the waypoint at eye level; aiming 0.8 blocks above its
+        // feet made the bot stare down during ordinary horizontal movement.
+        Location eyeTarget = waypoint.clone().add(0, player.getEyeHeight(), 0);
         turnToward(player, eyeTarget);
 
         Vector direction = waypoint.toVector().subtract(player.getLocation().toVector());
@@ -543,8 +565,13 @@ final class BotLifeController {
         player.setSprinting(sprint);
         Vector velocity = direction.normalize().multiply(sprint ? WALK_SPEED * 1.45 : WALK_SPEED);
         double verticalDifference = waypoint.getY() - player.getLocation().getY();
-        if (verticalDifference > 0.35 && player.isOnGround()) velocity.setY(0.42);
-        else velocity.setY(player.getVelocity().getY());
+        long tickNow = plugin.getServer().getCurrentTick();
+        if (verticalDifference > 0.35 && player.isOnGround() && tickNow >= nextJumpTick) {
+            velocity.setY(0.42);
+            nextJumpTick = tickNow + 12L;
+        } else {
+            velocity.setY(player.getVelocity().getY());
+        }
         player.setVelocity(velocity);
     }
 
