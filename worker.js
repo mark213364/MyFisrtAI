@@ -467,8 +467,8 @@ async function processUpdate(update, env) {
         await sendMessage("⛔ Управление Minecraft-ботом доступно только владельцу.");
         return new Response("OK", { status: 200 });
       }
-      const nickMatch = userText.match(/^\\/minecraft\\s+nick\\s+([A-Za-z0-9_]{3,16})$/i);
-      if (/^\\/minecraft\\s+nick\\b/i.test(userText)) {
+      const nickMatch = userText.match(/^\/minecraft\s+nick\s+([A-Za-z0-9_]{3,16})$/i);
+      if (/^\/minecraft\s+nick\b/i.test(userText)) {
         if (!nickMatch) { await sendMessage("⚠️ Ник должен содержать 3–16 символов: латинские буквы, цифры или _."); return new Response("OK",{status:200}); }
         const nickname=nickMatch[1];
         try {
@@ -477,7 +477,7 @@ async function processUpdate(update, env) {
         } catch(e) { console.error("Minecraft settings save failed:",e.message); await sendMessage("⚠️ Не удалось сохранить ник."); }
         return new Response("OK",{status:200});
       }
-      const actionMatch=userText.match(/^\\/minecraft\\s+(start|stop|status)$/i);
+      const actionMatch=userText.match(/^\/minecraft\s+(start|stop|status)$/i);
       try {
         if(actionMatch && actionMatch[1].toLowerCase()!=="status") {
           const enabled=actionMatch[1].toLowerCase()==="start"?1:0;
