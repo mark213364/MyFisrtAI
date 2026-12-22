@@ -1,17 +1,16 @@
 package ai.myfisrt.minecraft;
 
 import org.bukkit.Bukkit;
-import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.regex.Pattern;
 
 final class BotController {
     private static final Pattern VALID_NAME = Pattern.compile("[A-Za-z0-9_]{3,16}");
     private static volatile String nickname = "MyFisrtAI";
-    private final JavaPlugin plugin;
+    private final MyFisrtAIPlugin plugin;
     private boolean spawnRequested;
 
-    BotController(JavaPlugin plugin) {
+    BotController(MyFisrtAIPlugin plugin) {
         this.plugin = plugin;
     }
 
@@ -20,7 +19,7 @@ final class BotController {
     }
 
     void start(String requestedName) {
-        if (!VALID_NAME.matcher(requestedName).matches()) {
+        if (requestedName == null || !VALID_NAME.matcher(requestedName).matches()) {
             plugin.reportStatus("error", "Invalid Minecraft nickname received.");
             return;
         }
