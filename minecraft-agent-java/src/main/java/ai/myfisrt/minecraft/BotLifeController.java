@@ -40,6 +40,8 @@ final class BotLifeController {
     private long lastProgressTick;
     private Location lastPosition;
     private long nextHarvestTick;
+    private String activeBreakKey = "";
+    private long activeBreakStartTick;
     private int harvestedLogs;
     private Location treeAnchor;
     private List<Location> route = new ArrayList<>();
@@ -501,8 +503,10 @@ final class BotLifeController {
         if (pickaxe < 0) return;
         player.getInventory().setHeldItemSlot(pickaxe);
         turnToward(player, target.getLocation().add(0.5, 0.5, 0.5));
+        if (!readyToBreak(player, target, now, 28L)) return;
         player.swingMainHand();
         if (player.breakBlock(target)) {
+            resetBreakProgress();
             nextMineTick = now + 16L;
             minedResources++;
             if (requestedResources > 0 && minedResources >= requestedResources) {
@@ -737,9 +741,12 @@ final class BotLifeController {
         if (axeSlot >= 0) {
             player.getInventory().setHeldItemSlot(axeSlot);
         }
-        player.lookAt(target.getLocation().add(0.5, 0.5, 0.5), LookAnchor.EYES);
+        turnToward(player, target.getLocation().add(0.5, 0.5, 0.5));
+        long breakDuration = axeSlot >= 0 ? 12L : 60L;
+        if (!readyToBreak(player, target, tick, breakDuration)) return;
         player.swingMainHand();
         if (player.breakBlock(target)) {
+            resetBreakProgress();
             harvestedLogs++;
             taskLogsCollected++;
             plugin.getLogger().info("Bot harvested a log (" + taskLogsCollected + "/" + requestedLogs + ").");
@@ -749,6 +756,24 @@ final class BotLifeController {
             }
         }
         nextHarvestTick = tick + 12L;
+    }
+
+    // Bukkit's Player.breakBlock performs an instant server-side break.
+    // Wait for a tool-dependent mining duration before invoking it, so the
+    // fake player does not harvest blocks in a single swing.
+    private boolean readyToBreak(Player player, Block block, long now, long durationTicks) {
+        String key = block.getWorld().getUID() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
+        if (!key.equals(activeBreakKey)) {
+            activeBreakKey = key;
+            activeBreakStartTick = now;
+            return false;
+        }
+        return now - activeBreakStartTick >= durationTicks;
+    }
+
+    private void resetBreakProgress() {
+        activeBreakKey = "";
+        activeBreakStartTick = 0L;
     }
 
     private void turnToward(Player player, Location target) {
