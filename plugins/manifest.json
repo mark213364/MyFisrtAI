@@ -1,0 +1,58 @@
+{
+  "name": "MyFisrtAI Plugin Center",
+  "version": "1.0.0",
+  "plugins": [
+    {
+      "id": "github",
+      "name": "GitHub",
+      "description": "Управление репозиториями, файлами, коммитами и Issues.",
+      "category": "Разработка",
+      "status": "available",
+      "permissions": [
+        "github:read",
+        "github:write"
+      ]
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "description": "Workers, D1, настройки и диагностика Cloudflare.",
+      "category": "Инфраструктура",
+      "status": "available",
+      "permissions": [
+        "cloudflare:read",
+        "cloudflare:write"
+      ]
+    },
+    {
+      "id": "web-search",
+      "name": "Web Search",
+      "description": "Поиск актуальной информации в интернете.",
+      "category": "Интернет",
+      "status": "installed",
+      "permissions": [
+        "web:search"
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "description": "Текстовый ИИ и обработка запросов.",
+      "category": "ИИ",
+      "status": "installed",
+      "permissions": [
+        "ai:generate"
+      ]
+    },
+    {
+      "id": "3d-studio",
+      "name": "3D Studio",
+      "description": "Создание и просмотр трёхмерных объектов.",
+      "category": "Творчество",
+      "status": "available",
+      "permissions": [
+        "3d:generate"
+      ]
+    }
+  ]
+}
