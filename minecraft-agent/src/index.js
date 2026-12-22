@@ -18,7 +18,7 @@ const bot = mineflayer.createBot({
   host: process.env.MC_HOST,
   port: Number(process.env.MC_PORT || 25565),
   username: process.env.MC_USERNAME,
-  auth: process.env.MC_AUTH || "offline",
+  auth: process.env.MC_AUTH || "microsoft",
   version: process.env.MC_VERSION || "26.3"
 });
 
