@@ -489,7 +489,7 @@ async function processUpdate(update, env) {
         const enabled=!!settings?.enabled;
         const status=agent?.status||"нет связи";
         const labels={online:"в игре",connecting:"подключается",offline:"не запущен",error:"ошибка"};
-        await sendMessage("⛏️ <b>Minecraft Control</b>\\n\\nИгрок: <code>"+escapeHtml(nickname)+"</code>\\nЖелаемое состояние: "+(enabled?"запущен":"остановлен")+"\\nАгент: "+(labels[status]||escapeHtml(status))+(agent?.message?"\\nСообщение: "+escapeHtml(agent.message):"")+"\\n\\nКоманды:\\n<code>/minecraft nick НовыйНик</code>\\n<code>/minecraft start</code>\\n<code>/minecraft stop</code>\\n<code>/minecraft status</code>");
+        await sendMessage("⛏️ <b>Minecraft Control</b>\n\nИгрок: <code>"+escapeHtml(nickname)+"</code>\nЖелаемое состояние: "+(enabled?"запущен":"остановлен")+"\nАгент: "+(labels[status]||escapeHtml(status))+(agent?.message?"\nСообщение: "+escapeHtml(agent.message):"")+"\n\nКоманды:\n<code>/minecraft nick НовыйНик</code>\n<code>/minecraft start</code>\n<code>/minecraft stop</code>\n<code>/minecraft status</code>");
       } catch(e) { console.error("Minecraft status failed:",e.message); await sendMessage("⚠️ Не удалось прочитать состояние Minecraft."); }
       return new Response("OK",{status:200});
     }
