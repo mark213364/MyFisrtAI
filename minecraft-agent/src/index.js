@@ -1,3 +1,4 @@
+import "dotenv/config";
 import mineflayer from "@wp2508/mineflayer";
 import { pathfinder } from "mineflayer-pathfinder";
 import { RelationshipStore } from "./relationships.js";
