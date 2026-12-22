@@ -4,6 +4,6 @@ control-url: "https://myfirstai.islamgaliev-maksim12.workers.dev"
 agent-token: ""
 # Google AI Studio API key. Keep private; do not commit a real key.
 gemini-api-key: ""
-gemini-model: "gemini-2.5-flash"
+gemini-model: "gemini-3.5-flash-lite"
 poll-seconds: 10
 default-nickname: "MyFisrtAI"
