@@ -37,7 +37,7 @@ The agent polls the authenticated Worker endpoint every 10 seconds. Configure th
 
 ```env
 MC_CONTROL_URL=https://myfirstai.islamgaliev-maksim12.workers.dev
-MC_AGENT_TOKEN=0ab8f35d8384310dfac5bde14a689afcc91f0b63ca6577f6829a10a84b955653
+MC_AGENT_TOKEN=<set-this-in-MCServerHost-and-Worker-secret>
 MC_HOST=your-server-address
 MC_PORT=25565
 MC_AUTH=offline
