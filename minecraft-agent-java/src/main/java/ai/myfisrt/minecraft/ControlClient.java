@@ -13,12 +13,12 @@ import java.util.regex.Pattern;
 final class ControlClient {
     private static final Pattern NICK = Pattern.compile("\"nickname\"\\s*:\\s*\"([A-Za-z0-9_]{3,16})\"");
     private static final Pattern ENABLED = Pattern.compile("\"enabled\"\\s*:\\s*(true|false)");
-    private final JavaPlugin plugin;
+    private final MyFisrtAIPlugin plugin;
     private final String token;
     private final URI endpoint;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-    ControlClient(JavaPlugin plugin, String token) {
+    ControlClient(MyFisrtAIPlugin plugin, String token) {
         this.plugin = plugin;
         this.token = token;
         String base = plugin.getConfig().getString("control-url", "").replaceAll("/+$", "");
@@ -58,7 +58,9 @@ final class ControlClient {
     }
 
     private static String jsonEscape(String value) {
-        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"")
-            .replace("\n", " ").replace("\r", " ").substring(0, Math.min(value.length(), 180));
+        if (value == null) return "";
+        String escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", " ").replace("\r", " ");
+        return escaped.substring(0, Math.min(escaped.length(), 180));
     }
 }
