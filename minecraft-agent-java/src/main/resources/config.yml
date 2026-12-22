@@ -1,5 +1,6 @@
 control-url: "https://myfirstai.islamgaliev-maksim12.workers.dev"
-# Set this in the server environment, not in this file:
-# MINECRAFT_AGENT_TOKEN=...
+# Paste the NEW MINECRAFT_AGENT_TOKEN here if MCServerHost has no environment-variable setting.
+# Keep this file private: anyone who can read it can use the token.
+agent-token: ""
 poll-seconds: 10
 default-nickname: "MyFisrtAI"
