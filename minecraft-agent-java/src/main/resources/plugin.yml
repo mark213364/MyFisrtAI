@@ -1,0 +1,15 @@
+name: MyFisrtAI
+version: '${version}'
+main: ai.myfisrt.minecraft.MyFisrtAIPlugin
+api-version: '26.3'
+depend:
+  - FakePlayerPlus
+description: Telegram-controlled AI player bridge for Paper 26.3
+commands:
+  myfisrtai:
+    description: Local diagnostics (console only)
+    usage: /myfisrtai status
+permissions:
+  myfisrtai.admin:
+    description: Local administrative diagnostics
+    default: op
