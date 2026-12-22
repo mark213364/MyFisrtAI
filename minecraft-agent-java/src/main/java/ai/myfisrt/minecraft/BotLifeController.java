@@ -584,6 +584,11 @@ final class BotLifeController {
             nextMemorySaveTick = now + MEMORY_SAVE_INTERVAL_TICKS;
         }
 
+        // A requested wood task must keep searching even while the bot has no
+        // movement route. Previously this ran only after a route was selected,
+        // so an idle bot could announce the task but never find a tree.
+        if (woodTaskActive) harvestNearbyTree(player);
+
         if (destination == null) {
             player.setSprinting(false);
             if (scanStep < 7) {
@@ -631,7 +636,6 @@ final class BotLifeController {
             return;
         }
 
-        harvestNearbyTree(player);
         if (!mineTarget.isBlank()) mineNearbyResource(player);
 
         Location waypoint = route.get(routeIndex);
@@ -677,7 +681,7 @@ final class BotLifeController {
         if (!woodTaskActive || !plugin.getConfig().getBoolean("autonomy.harvest-trees", true)) return;
         long tick = plugin.getServer().getCurrentTick();
         if (tick < nextHarvestTick) return;
-        int radius = Math.max(2, Math.min(7, plugin.getConfig().getInt("autonomy.harvest-radius", 5)));
+        int radius = Math.max(2, Math.min(12, plugin.getConfig().getInt("autonomy.harvest-radius", 8)));
         int maxLogs = Math.max(1, Math.min(32, plugin.getConfig().getInt("autonomy.max-logs-per-tree", 12)));
 
         Block target = null;
