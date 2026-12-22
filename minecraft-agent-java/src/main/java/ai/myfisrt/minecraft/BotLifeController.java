@@ -11,8 +11,13 @@ import org.bukkit.Tag;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Random;
 
 /**
@@ -31,6 +36,8 @@ final class BotLifeController {
     private long nextHarvestTick;
     private int harvestedLogs;
     private Location treeAnchor;
+    private List<Location> route = new ArrayList<>();
+    private int routeIndex;
 
     BotLifeController(MyFisrtAIPlugin plugin) {
         this.plugin = plugin;
@@ -45,6 +52,8 @@ final class BotLifeController {
         nextHarvestTick = 0L;
         harvestedLogs = 0;
         treeAnchor = null;
+        route.clear();
+        routeIndex = 0;
         task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> tick(player), 20L, 5L);
         plugin.getLogger().info("Autonomous wandering enabled for " + player.getName());
     }
@@ -55,6 +64,7 @@ final class BotLifeController {
             task = null;
         }
         destination = null;
+        route.clear();
     }
 
     private void tick(Player player) {
@@ -68,15 +78,26 @@ final class BotLifeController {
             || isStuck(player)) {
             player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
             destination = chooseDestination(player);
-            if (destination == null) return;
+            route = destination == null ? new ArrayList<>() : findRoute(player.getLocation(), destination);
+            routeIndex = 0;
+            if (destination == null || route.isEmpty()) return;
+        }
+
+        while (routeIndex < route.size()
+            && player.getLocation().distanceSquared(route.get(routeIndex)) < 0.8) routeIndex++;
+        if (routeIndex >= route.size()) {
+            destination = null;
+            player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
+            return;
         }
 
         harvestNearbyTree(player);
 
-        Location eyeTarget = destination.clone().add(0, 0.8, 0);
+        Location waypoint = route.get(routeIndex);
+        Location eyeTarget = waypoint.clone().add(0, 0.8, 0);
         player.lookAt(eyeTarget, LookAnchor.EYES);
 
-        Vector direction = destination.toVector().subtract(player.getLocation().toVector());
+        Vector direction = waypoint.toVector().subtract(player.getLocation().toVector());
         direction.setY(0);
         if (direction.lengthSquared() < 0.2) {
             player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
@@ -86,15 +107,10 @@ final class BotLifeController {
 
         // Re-check the next step so the bot does not deliberately walk into
         // a wall, liquid, a hole, or outside the world border.
-        Location next = player.getLocation().clone().add(direction.clone().normalize().multiply(1.0));
-        if (!isSafeStandingSpot(next)) {
-            destination = null;
-            player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
-            return;
-        }
-
         Vector velocity = direction.normalize().multiply(WALK_SPEED);
-        velocity.setY(player.getVelocity().getY());
+        double verticalDifference = waypoint.getY() - player.getLocation().getY();
+        if (verticalDifference > 0.35 && player.isOnGround()) velocity.setY(0.42);
+        else velocity.setY(player.getVelocity().getY());
         player.setVelocity(velocity);
     }
 
@@ -183,6 +199,65 @@ final class BotLifeController {
             if (type.name().endsWith("_AXE")) return slot;
         }
         return -1;
+    }
+
+
+    /**
+     * Bounded breadth-first path search over safe standing blocks. Neighbours
+     * include one-block steps up/down; the search is capped to avoid server lag.
+     */
+    private List<Location> findRoute(Location from, Location to) {
+        World world = from.getWorld();
+        if (world == null || world != to.getWorld()) return List.of();
+        String start = key(from.getBlockX(), from.getBlockY(), from.getBlockZ());
+        String goal = key(to.getBlockX(), to.getBlockY(), to.getBlockZ());
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        Map<String, String> parent = new HashMap<>();
+        Map<String, int[]> points = new HashMap<>();
+        Set<String> visited = new HashSet<>();
+        int[] origin = {from.getBlockX(), from.getBlockY(), from.getBlockZ()};
+        queue.add(origin);
+        visited.add(start);
+        points.put(start, origin);
+        int[][] directions = {{1,0},{-1,0},{0,1},{0,-1}};
+        int visitedCount = 0;
+        String found = null;
+
+        while (!queue.isEmpty() && visitedCount++ < 700) {
+            int[] current = queue.removeFirst();
+            String currentKey = key(current[0], current[1], current[2]);
+            if (currentKey.equals(goal)) { found = currentKey; break; }
+            for (int[] direction : directions) {
+                for (int dy : new int[]{0, 1, -1}) {
+                    int x = current[0] + direction[0];
+                    int y = current[1] + dy;
+                    int z = current[2] + direction[1];
+                    String nextKey = key(x, y, z);
+                    if (visited.contains(nextKey)) continue;
+                    Location candidate = new Location(world, x + 0.5, y, z + 0.5);
+                    if (!isSafeStandingSpot(candidate)) continue;
+                    if (Math.abs(x - origin[0]) > 14 || Math.abs(z - origin[2]) > 14) continue;
+                    visited.add(nextKey);
+                    parent.put(nextKey, currentKey);
+                    points.put(nextKey, new int[]{x,y,z});
+                    queue.addLast(new int[]{x,y,z});
+                }
+            }
+        }
+        if (found == null) return List.of();
+        List<Location> reversed = new ArrayList<>();
+        String cursor = found;
+        while (cursor != null && !cursor.equals(start)) {
+            int[] p = points.get(cursor);
+            reversed.add(new Location(world, p[0] + 0.5, p[1], p[2] + 0.5));
+            cursor = parent.get(cursor);
+        }
+        java.util.Collections.reverse(reversed);
+        return reversed;
+    }
+
+    private String key(int x, int y, int z) {
+        return x + ":" + y + ":" + z;
     }
 
     private boolean isStuck(Player player) {
