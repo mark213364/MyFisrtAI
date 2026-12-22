@@ -6,6 +6,8 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.Tag;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
@@ -26,6 +28,9 @@ final class BotLifeController {
     private Location destination;
     private long lastProgressTick;
     private Location lastPosition;
+    private long nextHarvestTick;
+    private int harvestedLogs;
+    private Location treeAnchor;
 
     BotLifeController(MyFisrtAIPlugin plugin) {
         this.plugin = plugin;
@@ -37,6 +42,9 @@ final class BotLifeController {
         destination = null;
         lastPosition = player.getLocation().clone();
         lastProgressTick = 0L;
+        nextHarvestTick = 0L;
+        harvestedLogs = 0;
+        treeAnchor = null;
         task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> tick(player), 20L, 5L);
         plugin.getLogger().info("Autonomous wandering enabled for " + player.getName());
     }
@@ -63,6 +71,8 @@ final class BotLifeController {
             if (destination == null) return;
         }
 
+        harvestNearbyTree(player);
+
         Location eyeTarget = destination.clone().add(0, 0.8, 0);
         player.lookAt(eyeTarget, LookAnchor.EYES);
 
@@ -86,6 +96,87 @@ final class BotLifeController {
         Vector velocity = direction.normalize().multiply(WALK_SPEED);
         velocity.setY(player.getVelocity().getY());
         player.setVelocity(velocity);
+    }
+
+
+    /**
+     * Harvests nearby natural-looking trees only. A log must have leaves nearby,
+     * which avoids treating most player-built log structures as trees. Normal
+     * BlockBreakEvent processing is retained so protection plugins can cancel it.
+     */
+    private void harvestNearbyTree(Player player) {
+        if (!plugin.getConfig().getBoolean("autonomy.harvest-trees", true)) return;
+        long tick = plugin.getServer().getCurrentTick();
+        if (tick < nextHarvestTick) return;
+        int radius = Math.max(2, Math.min(7, plugin.getConfig().getInt("autonomy.harvest-radius", 5)));
+        int maxLogs = Math.max(1, Math.min(32, plugin.getConfig().getInt("autonomy.max-logs-per-tree", 12)));
+
+        Block target = null;
+        double best = Double.MAX_VALUE;
+        Location here = player.getLocation();
+        for (int x = -radius; x <= radius; x++) {
+            for (int y = -2; y <= 4; y++) {
+                for (int z = -radius; z <= radius; z++) {
+                    Block block = here.getBlock().getRelative(x, y, z);
+                    if (!Tag.LOGS.isTagged(block.getType())) continue;
+                    double distance = block.getLocation().add(0.5, 0.5, 0.5).distanceSquared(here);
+                    if (distance > radius * radius || distance >= best || !hasNearbyLeaves(block)) continue;
+                    best = distance;
+                    target = block;
+                }
+            }
+        }
+
+        if (target == null) {
+            harvestedLogs = 0;
+            treeAnchor = null;
+            return;
+        }
+
+        if (treeAnchor == null || treeAnchor.distanceSquared(target.getLocation()) > 36.0) {
+            treeAnchor = target.getLocation().clone();
+            harvestedLogs = 0;
+        }
+        if (harvestedLogs >= maxLogs) return;
+
+        if (best > 9.0) {
+            destination = target.getLocation().clone().add(0.5, 0, 0.5);
+            return;
+        }
+
+        // Prefer an axe already in the bot's inventory; never create items.
+        int axeSlot = findAxe(player);
+        if (axeSlot >= 0) {
+            player.getInventory().setHeldItemSlot(axeSlot);
+        }
+        player.lookAt(target.getLocation().add(0.5, 0.5, 0.5), LookAnchor.EYES);
+        player.swingMainHand();
+        if (player.breakBlock(target)) {
+            harvestedLogs++;
+            plugin.getLogger().info("Bot harvested a log (" + harvestedLogs + "/" + maxLogs + ").");
+        }
+        nextHarvestTick = tick + 12L;
+    }
+
+    private boolean hasNearbyLeaves(Block log) {
+        for (int x = -3; x <= 3; x++) {
+            for (int y = -2; y <= 3; y++) {
+                for (int z = -3; z <= 3; z++) {
+                    if (Tag.LEAVES.isTagged(log.getRelative(x, y, z).getType())) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private int findAxe(Player player) {
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item == null) continue;
+            Material type = item.getType();
+            if (type.name().endsWith("_AXE")) return slot;
+        }
+        return -1;
     }
 
     private boolean isStuck(Player player) {
