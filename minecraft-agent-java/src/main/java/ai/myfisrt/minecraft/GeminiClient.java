@@ -71,16 +71,14 @@ final class GeminiClient {
     }
 
     private static String jsonField(String json, String key) {
-        Pattern pattern = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\\\s*:\\\\s*\\\"((?:\\\\\\\\.|[^\\\"\\\\\\\\])*)\\\"");
-        Matcher matcher = pattern.matcher(json);
-        return matcher.find() ? jsonUnescape(matcher.group(1)) : "";
+        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        return matcher.find() ? matcher.group(1) : "";
     }
 
     private static String jsonNumber(String json, String key) {
-        Matcher matcher = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\\\s*:\\\\s*(-?\\\\d+)").matcher(json);
+        Matcher matcher = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+)").matcher(json);
         return matcher.find() ? matcher.group(1) : "0";
     }
-
 
     CompletableFuture<String> reply(String player, String recentChat) {
         if (!isConfigured()) return CompletableFuture.completedFuture(null);
