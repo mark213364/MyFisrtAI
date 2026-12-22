@@ -5,7 +5,8 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.entity.Player;\nimport org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.Bukkit;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.Tag;
 import org.bukkit.scheduler.BukkitTask;
@@ -55,7 +56,8 @@ final class BotLifeController {
     BotLifeController(MyFisrtAIPlugin plugin) {
         this.plugin = plugin;
         this.memoryFile = new File(plugin.getDataFolder(), "explored.yml");
-        loadExplorationMemory();\n        loadHome();
+        loadExplorationMemory();
+        loadHome();
     }
 
     void start(Player player) {
@@ -222,13 +224,186 @@ final class BotLifeController {
         return true;
     }
 
+
+    private long nextCombatTick;
+    private long nextMineTick;
+
+    private void performCombat(Player player) {
+        if (plugin.getServer().getCurrentTick() < nextCombatTick) return;
+        org.bukkit.entity.LivingEntity target = null;
+        double best = 16.0;
+        for (org.bukkit.entity.Entity entity : player.getNearbyEntities(3.2, 2.5, 3.2)) {
+            if (!(entity instanceof org.bukkit.entity.Monster monster) || monster.isDead()) continue;
+            double d = monster.getLocation().distanceSquared(player.getLocation());
+            if (d < best) { best = d; target = monster; }
+        }
+        if (target == null) return;
+        int weapon = findWeapon(player);
+        if (weapon >= 0) player.getInventory().setHeldItemSlot(weapon);
+        player.lookAt(target.getLocation().add(0, 0.8, 0), LookAnchor.EYES);
+        if (player.getLocation().distanceSquared(target.getLocation()) <= 9.0) {
+            player.swingMainHand();
+            player.attack(target);
+            nextCombatTick = plugin.getServer().getCurrentTick() + 12L;
+        }
+    }
+
+    private int findWeapon(Player player) {
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item != null && item.getType().name().endsWith("_SWORD")) return slot;
+        }
+        return -1;
+    }
+
+    private void craftStarterKit(Player player) {
+        // Conservative inventory-only crafting: ingredients are consumed only when
+        // a complete vanilla-equivalent recipe is present. No permissions are bypassed.
+        craftOne(player, Material.CRAFTING_TABLE, new Material[]{Material.OAK_PLANKS}, new int[]{4});
+        craftOne(player, Material.STICK, new Material[]{Material.OAK_PLANKS}, new int[]{2});
+        Material plank = firstAvailable(player, Material.OAK_PLANKS, Material.SPRUCE_PLANKS,
+            Material.BIRCH_PLANKS, Material.JUNGLE_PLANKS, Material.ACACIA_PLANKS,
+            Material.DARK_OAK_PLANKS, Material.MANGROVE_PLANKS, Material.CHERRY_PLANKS,
+            Material.BAMBOO_PLANKS, Material.CRIMSON_PLANKS, Material.WARPED_PLANKS);
+        if (plank == null) return;
+        Material stick = Material.STICK;
+        Material[] woods = {Material.WOODEN_AXE, Material.WOODEN_PICKAXE, Material.WOODEN_SHOVEL,
+            Material.WOODEN_SWORD, Material.WOODEN_HOE};
+        if (!hasAnyTool(player)) {
+            if (count(player, plank) >= 3 && count(player, stick) >= 2) {
+                craftPattern(player, Material.WOODEN_PICKAXE, plank, 3, 2);
+            }
+        }
+        if (count(player, plank) >= 3 && count(player, stick) >= 2 && !hasAxe(player)) {
+            craftPattern(player, Material.WOODEN_AXE, plank, 3, 2);
+        }
+        if (count(player, plank) >= 2 && count(player, stick) >= 1 && findWeapon(player) < 0) {
+            craftPattern(player, Material.WOODEN_SWORD, plank, 2, 1);
+        }
+    }
+
+    private boolean hasAnyTool(Player player) {
+        for (ItemStack item : player.getInventory().getContents()) {
+            if (item != null && (item.getType().name().endsWith("_PICKAXE")
+                || item.getType().name().endsWith("_AXE"))) return true;
+        }
+        return false;
+    }
+
+    private boolean hasAxe(Player player) {
+        for (ItemStack item : player.getInventory().getContents()) {
+            if (item != null && item.getType().name().endsWith("_AXE")) return true;
+        }
+        return false;
+    }
+
+    private Material firstAvailable(Player player, Material... materials) {
+        for (Material material : materials) if (count(player, material) > 0) return material;
+        return null;
+    }
+
+    private int count(Player player, Material material) {
+        int total = 0;
+        for (ItemStack item : player.getInventory().getStorageContents()) {
+            if (item != null && item.getType() == material) total += item.getAmount();
+        }
+        return total;
+    }
+
+    private void craftOne(Player player, Material output, Material[] inputs, int[] amounts) {
+        if (count(player, output) > 0) return;
+        for (int i = 0; i < inputs.length; i++) if (count(player, inputs[i]) < amounts[i]) return;
+        for (int i = 0; i < inputs.length; i++) consume(player, inputs[i], amounts[i]);
+        player.getInventory().addItem(new ItemStack(output));
+    }
+
+    private void craftPattern(Player player, Material output, Material ingredient, int ingredientCount, int stickCount) {
+        if (count(player, ingredient) < ingredientCount || count(player, Material.STICK) < stickCount) return;
+        consume(player, ingredient, ingredientCount);
+        consume(player, Material.STICK, stickCount);
+        player.getInventory().addItem(new ItemStack(output));
+    }
+
+    private void consume(Player player, Material material, int amount) {
+        for (int slot = 0; slot < player.getInventory().getStorageContents().length && amount > 0; slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item == null || item.getType() != material) continue;
+            int used = Math.min(amount, item.getAmount());
+            amount -= used;
+            if (used == item.getAmount()) player.getInventory().setItem(slot, null);
+            else item.setAmount(item.getAmount() - used);
+        }
+    }
+
+    private void mineNearbyResource(Player player) {
+        long now = plugin.getServer().getCurrentTick();
+        if (now < nextMineTick) return;
+        Block target = null;
+        double best = 9.0;
+        for (int x = -3; x <= 3; x++) for (int y = -2; y <= 2; y++) for (int z = -3; z <= 3; z++) {
+            Block block = player.getLocation().getBlock().getRelative(x, y, z);
+            Material type = block.getType();
+            boolean ore = type.name().endsWith("_ORE") || type == Material.COAL_ORE
+                || type == Material.DEEPSLATE_COAL_ORE || type == Material.ANCIENT_DEBRIS;
+            boolean stone = type == Material.STONE || type == Material.COBBLESTONE
+                || type == Material.DEEPSLATE || type == Material.COBBLED_DEEPSLATE;
+            if (!ore && !stone) continue;
+            double distance = block.getLocation().add(0.5, 0.5, 0.5).distanceSquared(player.getLocation());
+            if (distance < best) { best = distance; target = block; }
+        }
+        if (target == null) return;
+        int pickaxe = findTool(player, "_PICKAXE");
+        if (pickaxe < 0) return;
+        player.getInventory().setHeldItemSlot(pickaxe);
+        player.lookAt(target.getLocation().add(0.5, 0.5, 0.5), LookAnchor.EYES);
+        player.swingMainHand();
+        if (player.breakBlock(target)) nextMineTick = now + 16L;
+        else nextMineTick = now + 40L;
+    }
+
+    private int findTool(Player player, String suffix) {
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item != null && item.getType().name().endsWith(suffix)) return slot;
+        }
+        return -1;
+    }
+
+    private void trySleep(Player player) {
+        if (player.getWorld().getTime() < 12500 || player.getWorld().getTime() > 23000) return;
+        if (player.isSleeping()) return;
+        for (int x = -5; x <= 5; x++) for (int z = -5; z <= 5; z++) {
+            Block block = player.getLocation().getBlock().getRelative(x, 0, z);
+            if (block.getType() != Material.RED_BED && block.getType() != Material.BLUE_BED
+                && !Tag.BEDS.isTagged(block.getType())) continue;
+            if (player.getLocation().distanceSquared(block.getLocation()) > 16.0) continue;
+            try { player.sleep(block.getLocation(), true); } catch (IllegalStateException ignored) { }
+            return;
+        }
+    }
+
     private void tick(Player player) {
         if (!player.isOnline() || player.isDead()) {
             stop();
             return;
         }
 
-        collectNearbyDrops(player);\n        eatIfHungry(player);\n        if (fleeHostiles(player)) return;\n        if (mode == Mode.STOPPED) return;\n        if (mode == Mode.FOLLOW) {\n            Player target = Bukkit.getPlayerExact(followTarget);\n            if (target == null || !target.isOnline() || target.getWorld() != player.getWorld()) { mode = Mode.WANDER; }\n            else if (player.getLocation().distanceSquared(target.getLocation()) > 9.0) {\n                Location follow = target.getLocation().clone();\n                if (destination == null || destination.distanceSquared(follow) > 4.0) { destination = follow; rebuildRoute(player, destination); }\n            } else { destination = null; route.clear(); player.setSprinting(false); }\n        }\n        long now = plugin.getServer().getCurrentTick();
+        collectNearbyDrops(player);
+        eatIfHungry(player);
+        craftStarterKit(player);
+        trySleep(player);
+        performCombat(player);
+        if (fleeHostiles(player)) return;
+        if (mode == Mode.STOPPED) return;
+        if (mode == Mode.FOLLOW) {
+            Player target = Bukkit.getPlayerExact(followTarget);
+            if (target == null || !target.isOnline() || target.getWorld() != player.getWorld()) { mode = Mode.WANDER; }
+            else if (player.getLocation().distanceSquared(target.getLocation()) > 9.0) {
+                Location follow = target.getLocation().clone();
+                if (destination == null || destination.distanceSquared(follow) > 4.0) { destination = follow; rebuildRoute(player, destination); }
+            } else { destination = null; route.clear(); player.setSprinting(false); }
+        }
+        long now = plugin.getServer().getCurrentTick();
         rememberCurrentArea(player.getLocation());
         if (now >= nextMemorySaveTick) {
             saveExplorationMemory();
@@ -283,6 +458,7 @@ final class BotLifeController {
         }
 
         harvestNearbyTree(player);
+        mineNearbyResource(player);
 
         Location waypoint = route.get(routeIndex);
         Location eyeTarget = waypoint.clone().add(0, 0.8, 0);
