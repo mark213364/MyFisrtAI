@@ -307,6 +307,8 @@ final class BotLifeController {
             if (d < nearest) { nearest = d; threat = entity; }
         }
         if (threat == null) return false;
+        // Fight when healthy and armed; retreat when unarmed or badly hurt.
+        if (player.getHealth() > 8.0 && findWeapon(player) >= 0) return false;
         Vector escape = player.getLocation().toVector().subtract(threat.getLocation().toVector());
         escape.setY(0);
         if (escape.lengthSquared() < 0.01) escape = new Vector(1, 0, 0);
