@@ -34,10 +34,11 @@ final class GeminiClient {
             new AiDecision("CHAT", "", 0, "Gemini не настроен."));
         String prompt = """
             Ты — управляющий интеллект Minecraft-бота. Выбери одно действие из списка и верни только JSON:
-            {"action":"STOP|FOLLOW|WANDER|GATHER_WOOD|MINE|INVENTORY|EQUIP|CHAT","target":"","amount":0,"reply":""}
+            {"action":"STOP|FOLLOW|WANDER|GATHER_WOOD|MINE|INVENTORY|EQUIP|CRAFT|SLEEP|CHAT","target":"","amount":0,"reply":""}
             STOP — остановиться; FOLLOW — идти к игроку; WANDER — свободно исследовать; GATHER_WOOD — искать и рубить деревья (target: oak, spruce, birch, jungle, acacia, dark_oak, mangrove, cherry, либо пусто для любого дерева);
             MINE — добывать только указанный ресурс (target: stone, coal, iron, copper, gold, diamond, redstone, lapis);
             INVENTORY — показать инвентарь; EQUIP — надеть предмет из инвентаря (target — точный Bukkit Material, например IRON_CHESTPLATE);
+            CRAFT — изготовить доступные базовые предметы из имеющихся ресурсов; SLEEP — лечь в ближайшую доступную кровать ночью;
             CHAT — обычный разговор или действие, которого нет в списке.
             amount — требуемое количество, если указано, иначе 0. Для MINE target обязательно выбери один из перечисленных ресурсов; для GATHER_WOOD target укажи тип дерева, если игрок его назвал.
             Не утверждай, что действие уже выполнено. reply — короткий русский ответ до 180 символов.
@@ -62,7 +63,7 @@ final class GeminiClient {
             int amount = 0;
             try { amount = Integer.parseInt(jsonNumber(json, "amount")); }
             catch (NumberFormatException ignored) { }
-            if (!java.util.Set.of("STOP","FOLLOW","WANDER","GATHER_WOOD","MINE","INVENTORY","EQUIP","CHAT").contains(action)) return null;
+            if (!java.util.Set.of("STOP","FOLLOW","WANDER","GATHER_WOOD","MINE","INVENTORY","EQUIP","CRAFT","SLEEP","CHAT").contains(action)) return null;
             return new AiDecision(action, target, Math.max(0, Math.min(64, amount)), reply);
         }).exceptionally(error -> {
             plugin.getLogger().warning("Gemini planner failed: " + error.getClass().getSimpleName());
