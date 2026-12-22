@@ -55,32 +55,20 @@ final class ChatObserver implements Listener {
             if (sender == null || !sender.isOnline()) return;
             if (plugin.botLife().handleCommand(sender, message)) return;
 
-            String context = "Последнее сообщение игрока " + player + ": " + message;
-            plugin.getLogger().info("Chat mention of " + nick + " by " + player
-                + "; requesting Gemini response for conversation only.");
-            plugin.gemini().reply(player, context).thenAccept(answer -> {
-                if (answer == null || answer.isBlank()) return;
+            String context = "Игрок " + player + " попросил: " + message;
+            plugin.getLogger().info("Sending Minecraft task to Gemini planner from " + player);
+            plugin.gemini().plan(player, context).thenAccept(decision -> {
+                if (decision == null) return;
                 Bukkit.getScheduler().runTask(plugin, () -> {
+                    Player senderNow = Bukkit.getPlayerExact(player);
                     Player fakePlayer = Bukkit.getPlayerExact(BotController.currentNickname());
-                    if (fakePlayer == null || !fakePlayer.isOnline()) {
-                        plugin.getLogger().warning("Gemini replied, but fake player is not online.");
-                        return;
-                    }
-                    String safeAnswer = answer.replace("\\", "\\\\")
-                        .replace("\"", "\\\"")
-                        .replace("\\n", " ")
-                        .replace("\\r", " ")
-                        .trim();
+                    if (senderNow == null || fakePlayer == null || !fakePlayer.isOnline()) return;
+                    plugin.botLife().executeAiAction(senderNow, decision);
+                    String safeAnswer = decision.reply().replace("\\", "\\\\")
+                        .replace("\"", "\\\"").replace("\\n", " ").replace("\\r", " ").trim();
                     if (safeAnswer.isEmpty()) return;
-                    boolean sent = Bukkit.dispatchCommand(
-                        Bukkit.getConsoleSender(),
-                        "fp chat \"" + safeAnswer + "\" " + fakePlayer.getName()
-                    );
-                    if (!sent) {
-                        plugin.getLogger().warning("FakePlayerPlus rejected the chat response for " + fakePlayer.getName());
-                    } else {
-                        plugin.getLogger().info("Sent Gemini reply through FakePlayerPlus chat for " + fakePlayer.getName());
-                    }
+                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
+                        "fp chat \"" + safeAnswer + "\" " + fakePlayer.getName());
                 });
             });
         });
