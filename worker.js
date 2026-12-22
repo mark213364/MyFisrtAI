@@ -460,6 +460,40 @@ async function processUpdate(update, env) {
       return new Response("OK", { status: 200 });
     }
 
+    // ===== MINECRAFT: OWNER-ONLY SETTINGS =====
+    const MINECRAFT_OWNER_ID = "5946292761";
+    if (userText === "/minecraft" || userText.startsWith("/minecraft ")) {
+      if (String(sender.id || "") !== MINECRAFT_OWNER_ID) {
+        await sendMessage("⛔ Управление Minecraft-ботом доступно только владельцу.");
+        return new Response("OK", { status: 200 });
+      }
+      const nickMatch = userText.match(/^\/minecraft\s+nick\s+([A-Za-z0-9_]{3,16})$/i);
+      if (/^\/minecraft\s+nick\b/i.test(userText)) {
+        if (!nickMatch) {
+          await sendMessage("⚠️ Ник должен содержать 3–16 символов: латинские буквы, цифры или _. Например: <code>/minecraft nick MyFisrtAI</code>");
+          return new Response("OK", { status: 200 });
+        }
+        const nickname = nickMatch[1];
+        try {
+          await env.DB.prepare("INSERT INTO minecraft_bot_settings (id, owner_telegram_id, nickname, enabled) VALUES (1, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET owner_telegram_id=excluded.owner_telegram_id, nickname=excluded.nickname, updated_at=CURRENT_TIMESTAMP").bind(MINECRAFT_OWNER_ID, nickname).run();
+          await sendMessage("✅ Ник Minecraft-игрока сохранён: <code>" + escapeHtml(nickname) + "</code>\n\nПодключение и запуск пока не включены: сначала подключим защищённый канал между Worker и Node.js-агентом.");
+        } catch (e) {
+          console.error("Minecraft settings save failed:", e.message);
+          await sendMessage("⚠️ Не удалось сохранить ник в базе данных.");
+        }
+        return new Response("OK", { status: 200 });
+      }
+      try {
+        const settings = await env.DB.prepare("SELECT nickname, enabled, updated_at FROM minecraft_bot_settings WHERE id=1 AND owner_telegram_id=?").bind(MINECRAFT_OWNER_ID).first();
+        const nickname = settings?.nickname || "MyFisrtAI (по умолчанию)";
+        await sendMessage("⛏️ <b>Minecraft Control</b>\n\nИгрок: <code>" + escapeHtml(nickname) + "</code>\nСостояние: " + (settings?.enabled ? "включён" : "не запущен") + "\n\nЧтобы изменить ник, отправь:\n<code>/minecraft nick НовыйНик</code>\n\nЗапуск станет доступен после подключения Node.js-агента к защищённому API.");
+      } catch (e) {
+        console.error("Minecraft settings read failed:", e.message);
+        await sendMessage("⚠️ Не удалось прочитать настройки Minecraft.");
+      }
+      return new Response("OK", { status: 200 });
+    }
+
     // ===== ФОТО =====
 
     if (photo) {
