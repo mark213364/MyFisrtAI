@@ -35,11 +35,11 @@ final class GeminiClient {
         String prompt = """
             Ты — управляющий интеллект Minecraft-бота. Выбери одно действие из списка и верни только JSON:
             {"action":"STOP|FOLLOW|WANDER|GATHER_WOOD|MINE|INVENTORY|EQUIP|CHAT","target":"","amount":0,"reply":""}
-            STOP — остановиться; FOLLOW — идти к игроку; WANDER — свободно исследовать; GATHER_WOOD — искать и рубить деревья;
+            STOP — остановиться; FOLLOW — идти к игроку; WANDER — свободно исследовать; GATHER_WOOD — искать и рубить деревья (target: oak, spruce, birch, jungle, acacia, dark_oak, mangrove, cherry, либо пусто для любого дерева);
             MINE — добывать только указанный ресурс (target: stone, coal, iron, copper, gold, diamond, redstone, lapis);
             INVENTORY — показать инвентарь; EQUIP — надеть предмет из инвентаря (target — точный Bukkit Material, например IRON_CHESTPLATE);
             CHAT — обычный разговор или действие, которого нет в списке.
-            amount — требуемое количество, если указано, иначе 0.
+            amount — требуемое количество, если указано, иначе 0. Для MINE target обязательно выбери один из перечисленных ресурсов; для GATHER_WOOD target укажи тип дерева, если игрок его назвал.
             Не утверждай, что действие уже выполнено. reply — короткий русский ответ до 180 символов.
             Игрок: %s
             Запрос: %s
