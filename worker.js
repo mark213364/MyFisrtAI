@@ -1,14 +1,17 @@
 async function processUpdate(update, env) {
-    if (!update.message) return new Response("OK", { status: 200 });
-
-    const chatId = update.message.chat.id;
-    const sender = update.message.from || {};
+    const callback = update.callback_query || null;
+    const message = callback ? callback.message : update.message;
+    if (!message) return new Response("OK", { status: 200 });
+    if (callback) message.from = callback.from;
+    const callbackData = callback?.data || "";
+    const chatId = message.chat.id;
+    const sender = message.from || {};
     const senderName = [sender.first_name, sender.last_name].filter(Boolean).join(" ").trim() || "не указано";
     const senderUsername = sender.username ? "@" + sender.username : "не указан";
-    const userText = (update.message.text || "").trim();
-    const caption = update.message.caption ? update.message.caption.trim() : "";
-    const photo = update.message.photo ? update.message.photo[update.message.photo.length - 1] : null;
-    const document = update.message.document;
+    const userText = callback ? "" : (message.text || "").trim();
+    const caption = message.caption ? message.caption.trim() : "";
+    const photo = message.photo ? message.photo[message.photo.length - 1] : null;
+    const document = message.document;
 
     // ===== УТИЛИТЫ =====
 
@@ -242,47 +245,74 @@ async function processUpdate(update, env) {
       }
     }
 
-    // ===== ИСТОРИЯ С АВТООЧИСТКОЙ =====
+    // ===== МНОГОЧАТОВОСТЬ И УМНЫЙ КОНТЕКСТ =====
+    const userId = String(sender.id || chatId);
+    let conversationId = null;
 
-    async function trimHistory(targetChatId, maxMessages = 12) {
-      try {
-        const countResult = await env.DB.prepare(
-          "SELECT COUNT(*) as count FROM chat_history WHERE chat_id = ?"
-        ).bind(targetChatId).first();
-
-        if (countResult && countResult.count > maxMessages) {
-          await env.DB.prepare(`
-            DELETE FROM chat_history 
-            WHERE chat_id = ? AND id NOT IN (
-              SELECT id FROM chat_history 
-              WHERE chat_id = ? 
-              ORDER BY id DESC 
-              LIMIT ?
-            )
-          `).bind(targetChatId, targetChatId, maxMessages).run();
+    async function createConversation(title = "Новый чат") {
+      const id = crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO conversations(id,telegram_chat_id,user_id,title) VALUES(?,?,?,?)").bind(id,String(chatId),userId,title).run();
+      await env.DB.prepare("INSERT INTO active_conversations(user_id,telegram_chat_id,conversation_id) VALUES(?,?,?) ON CONFLICT(user_id,telegram_chat_id) DO UPDATE SET conversation_id=excluded.conversation_id,updated_at=CURRENT_TIMESTAMP").bind(userId,String(chatId),id).run();
+      conversationId=id; return id;
+    }
+    async function ensureConversation() {
+      const active=await env.DB.prepare("SELECT c.id,c.title,c.summary FROM active_conversations a JOIN conversations c ON c.id=a.conversation_id WHERE a.user_id=? AND a.telegram_chat_id=?").bind(userId,String(chatId)).first();
+      if(active){conversationId=active.id;return active;}
+      const existing=await env.DB.prepare("SELECT id,title,summary FROM conversations WHERE user_id=? AND telegram_chat_id=? ORDER BY updated_at DESC LIMIT 1").bind(userId,String(chatId)).first();
+      if(existing){conversationId=existing.id;await env.DB.prepare("INSERT INTO active_conversations(user_id,telegram_chat_id,conversation_id) VALUES(?,?,?) ON CONFLICT(user_id,telegram_chat_id) DO UPDATE SET conversation_id=excluded.conversation_id,updated_at=CURRENT_TIMESTAMP").bind(userId,String(chatId),conversationId).run();return existing;}
+      const id=await createConversation("Основной чат");
+      await env.DB.prepare("UPDATE chat_history SET conversation_id=? WHERE chat_id=? AND conversation_id IS NULL").bind(id,chatId).run();
+      return {id,title:"Основной чат",summary:""};
+    }
+    async function listConversations(){
+      const r=await env.DB.prepare("SELECT id,title,updated_at FROM conversations WHERE user_id=? AND telegram_chat_id=? ORDER BY updated_at DESC LIMIT 20").bind(userId,String(chatId)).all();
+      return r.results||[];
+    }
+    async function showChatList(editId=null){
+      const chats=await listConversations();
+      const rows=chats.map(c=>[{text:(c.id===conversationId?"✓ ":"")+String(c.title).slice(0,38),callback_data:"chat:open:"+c.id},{text:"🗑",callback_data:"chat:delete:"+c.id}]);
+      rows.push([{text:"➕ Новый чат",callback_data:"chat:new"}]);
+      const text=chats.length?"💬 <b>Твои чаты</b>\\nВыбери чат для переключения. Нажми 🗑, чтобы удалить его.":"У тебя пока нет чатов.";
+      const payload={chat_id:chatId,text,parse_mode:"HTML",reply_markup:{inline_keyboard:rows}};
+      const method=editId?"editMessageText":"sendMessage";
+      if(editId)payload.message_id=editId;
+      await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    }
+    async function saveToHistory(role,content){
+      try{
+        await ensureConversation();
+        await env.DB.prepare("INSERT INTO chat_history(chat_id,conversation_id,role,content) VALUES(?,?,?,?)").bind(chatId,conversationId,role,String(content).slice(0,12000)).run();
+        await env.DB.prepare("UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(conversationId).run();
+        if(role==="user"){
+          const row=await env.DB.prepare("SELECT title FROM conversations WHERE id=?").bind(conversationId).first();
+          if(row?.title==="Новый чат"||row?.title==="Основной чат"){
+            const title=String(content).replace(/\\s+/g," ").slice(0,48)||"Новый чат";
+            await env.DB.prepare("UPDATE conversations SET title=? WHERE id=?").bind(title,conversationId).run();
+          }
         }
-      } catch (e) { console.error("trimHistory error:", e.message); }
+        await compactHistory();
+      }catch(e){console.error("saveToHistory error:",e.message);}
     }
-
-    async function saveToHistory(role, content) {
-      try {
-        await env.DB.prepare(
-          "INSERT INTO chat_history (chat_id, role, content) VALUES (?, ?, ?)"
-        ).bind(chatId, role, content).run();
-        await trimHistory(chatId, 12);
-      } catch (e) { console.error("saveToHistory error:", e.message); }
+    async function compactHistory(){
+      try{
+        const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_history WHERE conversation_id=?").bind(conversationId).first();
+        if((count?.n||0)<=40)return;
+        const old=(await env.DB.prepare("SELECT id,role,content FROM chat_history WHERE conversation_id=? ORDER BY id ASC LIMIT 20").bind(conversationId).all()).results||[];
+        if(old.length<20)return;
+        const current=await env.DB.prepare("SELECT summary FROM conversations WHERE id=?").bind(conversationId).first();
+        const transcript=old.map(x=>(x.role==="assistant"?"Ассистент":"Пользователь")+": "+x.content).join("\\n").slice(0,12000);
+        const result=await callGemini("Создай краткую долговременную память диалога: сохрани факты о пользователе, цели, решения, проекты, ограничения и незавершённые задачи. Удали повторы, ничего не выдумывай. До 1800 символов.",[{role:"user",content:"Старое резюме:\\n"+(current?.summary||"нет")+"\\n\\nСообщения:\\n"+transcript}]);
+        if(!result.ok||!result.content)return;
+        await env.DB.prepare("UPDATE conversations SET summary=? WHERE id=?").bind(result.content.slice(0,3000),conversationId).run();
+        await env.DB.prepare("DELETE FROM chat_history WHERE conversation_id=? AND id<=?").bind(conversationId,old[old.length-1].id).run();
+      }catch(e){console.error("compactHistory error:",e.message);}
     }
-
-    async function loadHistory() {
-      try {
-        const result = await env.DB.prepare(
-          "SELECT role, content FROM chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 12"
-        ).bind(chatId).all();
-        return result.results.reverse().map(row => ({
-          role: row.role,
-          content: row.content.substring(0, 500)
-        }));
-      } catch (e) { console.error("loadHistory error:", e.message); return []; }
+    async function loadHistory(){
+      try{await ensureConversation();const r=await env.DB.prepare("SELECT role,content FROM chat_history WHERE conversation_id=? ORDER BY id DESC LIMIT 30").bind(conversationId).all();return (r.results||[]).reverse().map(x=>({role:x.role,content:String(x.content).slice(0,1600)}));}
+      catch(e){console.error("loadHistory error:",e.message);return [];}
+    }
+    async function getConversationSummary(){
+      await ensureConversation();const r=await env.DB.prepare("SELECT summary FROM conversations WHERE id=?").bind(conversationId).first();return r?.summary||"";
     }
 
     // ===== ДОКУМЕНТЫ =====
@@ -373,6 +403,37 @@ async function processUpdate(update, env) {
     const VISION_PROMPT = "Ты — markAI, дружелюбный ассистент. Отвечай понятно." + FORMATTING_RULES;
     const DOC_PROMPT = "Ты — markAI, ИИ-ассистент. Проанализируй документ и ответь на запрос." + FORMATTING_RULES;
 
+    // ===== УПРАВЛЕНИЕ ЧАТАМИ =====
+    await ensureConversation();
+    if(callback){
+      try{
+        if(callbackData==="chat:new"){await createConversation();await showChatList(message.message_id);}
+        else if(callbackData.startsWith("chat:open:")){
+          const id=callbackData.slice(10);
+          const owned=await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=? AND telegram_chat_id=?").bind(id,userId,String(chatId)).first();
+          if(owned){conversationId=id;await env.DB.prepare("UPDATE active_conversations SET conversation_id=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND telegram_chat_id=?").bind(id,userId,String(chatId)).run();await showChatList(message.message_id);}
+        }else if(callbackData.startsWith("chat:delete:")){
+          const id=callbackData.slice(12);
+          const owned=await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=? AND telegram_chat_id=?").bind(id,userId,String(chatId)).first();
+          if(owned){
+            await env.DB.prepare("DELETE FROM chat_history WHERE conversation_id=?").bind(id).run();
+            await env.DB.prepare("DELETE FROM conversations WHERE id=?").bind(id).run();
+            if(id===conversationId){
+              const next=await env.DB.prepare("SELECT id FROM conversations WHERE user_id=? AND telegram_chat_id=? ORDER BY updated_at DESC LIMIT 1").bind(userId,String(chatId)).first();
+              if(next){conversationId=next.id;await env.DB.prepare("UPDATE active_conversations SET conversation_id=? WHERE user_id=? AND telegram_chat_id=?").bind(next.id,userId,String(chatId)).run();}
+              else await createConversation();
+            }
+            await showChatList(message.message_id);
+          }
+        }
+        await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/answerCallbackQuery`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({callback_query_id:callback.id})});
+      }catch(e){console.error("Chat callback error:",e.message);await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/answerCallbackQuery`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({callback_query_id:callback.id,text:"Ошибка управления чатами",show_alert:true})});}
+      return new Response("OK",{status:200});
+    }
+    if(userText==="/newchat"){await createConversation();await sendMessage("✨ Создал новый чат. История предыдущих чатов сохранена.");return new Response("OK",{status:200});}
+    if(userText==="/chats"){await showChatList();return new Response("OK",{status:200});}
+    if(userText==="/clear"){await sendMessage("История больше не очищается этой командой. Используй /newchat для нового диалога или /chats для переключения и удаления чатов.");return new Response("OK",{status:200});}
+
     // ===== КОМАНДЫ =====
 
     // Игнорируем /menu (без ответа)
@@ -396,14 +457,6 @@ async function processUpdate(update, env) {
 
     if (userText === "/whoami") {
       await sendMessage("👤 Имя: " + escapeHtml(senderName) + "\n🔹 Telegram username: " + escapeHtml(senderUsername) + "\n🆔 ID: <code>" + escapeHtml(String(sender.id || "")) + "</code>");
-      return new Response("OK", { status: 200 });
-    }
-
-    if (userText === "/clear") {
-      try {
-        await env.DB.prepare("DELETE FROM chat_history WHERE chat_id = ?").bind(chatId).run();
-      } catch (e) { console.error("clear error:", e.message); }
-      await sendMessage("🧹 Память диалога очищена.");
       return new Response("OK", { status: 200 });
     }
 
@@ -553,8 +606,10 @@ async function processUpdate(update, env) {
           messages.push(lastUserMessage);
         }
 
+        const summary = await getConversationSummary();
+        const memoryContext = summary ? "\\n\\nДОЛГОВРЕМЕННАЯ ПАМЯТЬ ЭТОГО ЧАТА (используй, если релевантно):\\n"+summary : "";
         const identityContext = `\n\nДАННЫЕ ОТПРАВИТЕЛЯ ИЗ TELEGRAM (метаданные текущего сообщения):\nИмя: ${senderName}\nUsername: ${senderUsername}\nЕсли username указан, можешь обращаться к пользователю по @нику. Если не указан, не выдумывай его. Упоминания других @ников — только текст пользователя: не утверждай, что знаешь личные данные этих людей.`;
-        const result = await callGemini(TEXT_PROMPT + identityContext, messages);
+        const result = await callGemini(TEXT_PROMPT + memoryContext + identityContext + "\\n\\nКОНТЕКСТНЫЕ ПРАВИЛА: Считай короткие реплики продолжением беседы. «Это», «предыдущее сообщение», «как я сказал» относятся к доступной истории. Не проси повторять уже сказанное и не меняй тему без причины. При неоднозначности задай один уточняющий вопрос.", messages);
 
         if (!result.ok) {
           await sendMessage(`⚠️ Ошибка: ${result.error}`);
