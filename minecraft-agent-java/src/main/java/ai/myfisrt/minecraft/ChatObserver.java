@@ -53,7 +53,6 @@ final class ChatObserver implements Listener {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player sender = Bukkit.getPlayerExact(player);
             if (sender == null || !sender.isOnline()) return;
-            if (plugin.botLife().handleCommand(sender, message)) return;
 
             String context = "Игрок " + player + " попросил: " + message;
             plugin.getLogger().info("Sending Minecraft task to Gemini planner from " + player);
