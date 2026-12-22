@@ -140,7 +140,13 @@ final class BotLifeController {
         if (harvestedLogs >= maxLogs) return;
 
         if (best > 9.0) {
-            destination = target.getLocation().clone().add(0.5, 0, 0.5);
+            Vector awayFromTree = here.toVector().subtract(target.getLocation().toVector());
+            awayFromTree.setY(0);
+            if (awayFromTree.lengthSquared() < 0.01) awayFromTree = new Vector(1, 0, 0);
+            Location approach = target.getLocation().clone().add(0.5, 0, 0.5)
+                .add(awayFromTree.normalize().multiply(1.6));
+            if (isSafeStandingSpot(approach)) destination = approach;
+            else destination = null;
             return;
         }
 
