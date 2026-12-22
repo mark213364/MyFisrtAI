@@ -27,6 +27,60 @@ final class GeminiClient {
     }
 
     boolean isConfigured() { return !apiKey.isBlank(); }
+    record AiDecision(String action, String target, int amount, String reply) {}
+
+    CompletableFuture<AiDecision> plan(String player, String request) {
+        if (!isConfigured()) return CompletableFuture.completedFuture(
+            new AiDecision("CHAT", "", 0, "Gemini не настроен."));
+        String prompt = """
+            Ты — управляющий интеллект Minecraft-бота. Выбери одно действие из списка и верни только JSON:
+            {"action":"STOP|FOLLOW|WANDER|GATHER_WOOD|MINE|INVENTORY|EQUIP|CHAT","target":"","amount":0,"reply":""}
+            STOP — остановиться; FOLLOW — идти к игроку; WANDER — свободно исследовать; GATHER_WOOD — искать и рубить деревья;
+            MINE — добывать только указанный ресурс (target: stone, coal, iron, copper, gold, diamond, redstone, lapis);
+            INVENTORY — показать инвентарь; EQUIP — надеть предмет из инвентаря (target — точный Bukkit Material, например IRON_CHESTPLATE);
+            CHAT — обычный разговор или действие, которого нет в списке.
+            amount — требуемое количество, если указано, иначе 0.
+            Не утверждай, что действие уже выполнено. reply — короткий русский ответ до 180 символов.
+            Игрок: %s
+            Запрос: %s
+            """.formatted(player, request);
+        String body = "{\"contents\":[{\"parts\":[{\"text\":\"" + jsonEscape(prompt) + "\"}]}],"
+            + "\"generationConfig\":{\"temperature\":0.1,\"maxOutputTokens\":180}}";
+        URI uri = URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + model
+            + ":generateContent?key=" + apiKey);
+        HttpRequest req = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(25))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
+        return sendWithRetry(req, 0).thenApply(response -> {
+            if (response.statusCode() < 200 || response.statusCode() >= 300) return null;
+            Matcher matcher = TEXT_FIELD.matcher(response.body());
+            if (!matcher.find()) return null;
+            String json = jsonUnescape(matcher.group(1));
+            String action = jsonField(json, "action").toUpperCase(java.util.Locale.ROOT);
+            String target = jsonField(json, "target");
+            String reply = jsonField(json, "reply");
+            int amount = 0;
+            try { amount = Integer.parseInt(jsonNumber(json, "amount")); }
+            catch (NumberFormatException ignored) { }
+            if (!java.util.Set.of("STOP","FOLLOW","WANDER","GATHER_WOOD","MINE","INVENTORY","EQUIP","CHAT").contains(action)) return null;
+            return new AiDecision(action, target, Math.max(0, Math.min(64, amount)), reply);
+        }).exceptionally(error -> {
+            plugin.getLogger().warning("Gemini planner failed: " + error.getClass().getSimpleName());
+            return null;
+        });
+    }
+
+    private static String jsonField(String json, String key) {
+        Pattern pattern = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\\\s*:\\\\s*\\\"((?:\\\\\\\\.|[^\\\"\\\\\\\\])*)\\\"");
+        Matcher matcher = pattern.matcher(json);
+        return matcher.find() ? jsonUnescape(matcher.group(1)) : "";
+    }
+
+    private static String jsonNumber(String json, String key) {
+        Matcher matcher = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\\\s*:\\\\s*(-?\\\\d+)").matcher(json);
+        return matcher.find() ? matcher.group(1) : "0";
+    }
+
 
     CompletableFuture<String> reply(String player, String recentChat) {
         if (!isConfigured()) return CompletableFuture.completedFuture(null);
