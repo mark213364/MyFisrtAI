@@ -61,7 +61,23 @@ final class ChatObserver implements Listener {
                     plugin.getLogger().warning("Gemini replied, but fake player is not online.");
                     return;
                 }
-                fakePlayer.chat(answer);
+                // Use FakePlayerPlus' documented chat command instead of Bukkit Player.chat(),
+                // which is not reliably implemented by fake-player wrappers.
+                String safeAnswer = answer.replace("\\", "\\\\")
+                    .replace("\"", "\\\"")
+                    .replace("\\n", " ")
+                    .replace("\\r", " ")
+                    .trim();
+                if (safeAnswer.isEmpty()) return;
+                boolean sent = Bukkit.dispatchCommand(
+                    Bukkit.getConsoleSender(),
+                    "fp chat \"" + safeAnswer + "\" " + fakePlayer.getName()
+                );
+                if (!sent) {
+                    plugin.getLogger().warning("FakePlayerPlus rejected the chat response for " + fakePlayer.getName());
+                } else {
+                    plugin.getLogger().info("Sent Gemini reply through FakePlayerPlus chat for " + fakePlayer.getName());
+                }
             });
         });
     }
