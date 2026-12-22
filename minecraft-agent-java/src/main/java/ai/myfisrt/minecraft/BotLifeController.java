@@ -77,7 +77,7 @@ final class BotLifeController {
         scanYaw = player.getLocation().getYaw();
         scanStep = 0;
         waitingForRespawn = false;
-        task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> tick(player), 20L, 5L);
+        task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> tick(player), 20L, 1L);
         plugin.getLogger().info("Autonomous wandering enabled for " + player.getName());
     }
 
@@ -392,7 +392,7 @@ final class BotLifeController {
         int pickaxe = findTool(player, "_PICKAXE");
         if (pickaxe < 0) return;
         player.getInventory().setHeldItemSlot(pickaxe);
-        player.lookAt(target.getLocation().add(0.5, 0.5, 0.5), LookAnchor.EYES);
+        turnToward(player, target.getLocation().add(0.5, 0.5, 0.5));
         player.swingMainHand();
         if (player.breakBlock(target)) nextMineTick = now + 16L;
         else nextMineTick = now + 40L;
@@ -526,7 +526,7 @@ final class BotLifeController {
 
         Location waypoint = route.get(routeIndex);
         Location eyeTarget = waypoint.clone().add(0, 0.8, 0);
-        player.lookAt(eyeTarget, LookAnchor.EYES);
+        turnToward(player, eyeTarget);
 
         Vector direction = waypoint.toVector().subtract(player.getLocation().toVector());
         direction.setY(0);
@@ -620,6 +620,32 @@ final class BotLifeController {
             plugin.getLogger().info("Bot harvested a log (" + harvestedLogs + "/" + maxLogs + ").");
         }
         nextHarvestTick = tick + 12L;
+    }
+
+    private void turnToward(Player player, Location target) {
+        Location current = player.getLocation();
+        double dx = target.getX() - current.getX();
+        double dy = target.getY() - (current.getY() + player.getEyeHeight());
+        double dz = target.getZ() - current.getZ();
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        float wantedYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float wantedPitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
+        float yawDelta = wrapDegrees(wantedYaw - current.getYaw());
+        float pitchDelta = wantedPitch - current.getPitch();
+        float yaw = current.getYaw() + clamp(yawDelta, -12.0f, 12.0f);
+        float pitch = current.getPitch() + clamp(pitchDelta, -8.0f, 8.0f);
+        player.setRotation(yaw, pitch);
+    }
+
+    private float wrapDegrees(float angle) {
+        angle %= 360.0f;
+        if (angle >= 180.0f) angle -= 360.0f;
+        if (angle < -180.0f) angle += 360.0f;
+        return angle;
+    }
+
+    private float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private boolean hasNearbyLeaves(Block log) {
@@ -719,11 +745,9 @@ final class BotLifeController {
 
 
     private void scanAround(Player player, long tick) {
-        scanYaw += 55.0f;
+        // Scan bookkeeping only. Do not snap the player's head around while
+        // choosing a destination; movement steering handles smooth rotation.
         scanStep++;
-        player.lookAt(player.getLocation().clone().add(
-            Math.cos(Math.toRadians(scanYaw)) * 4.0, 0.7,
-            Math.sin(Math.toRadians(scanYaw)) * 4.0), LookAnchor.EYES);
         if (scanStep >= 7) scanStep = 0;
     }
 
