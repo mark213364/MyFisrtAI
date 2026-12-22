@@ -10,6 +10,9 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.Tag;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
+import org.bukkit.configuration.file.YamlConfiguration;
+import java.io.File;
+import java.io.IOException;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -26,7 +29,9 @@ import java.util.Random;
  */
 final class BotLifeController {
     private static final double WALK_SPEED = 0.13;
-    private static final int WANDER_RADIUS = 6;
+    private static final int WANDER_RADIUS = 8;
+    private static final long SCAN_INTERVAL_TICKS = 40L;
+    private static final long MEMORY_SAVE_INTERVAL_TICKS = 1200L;
     private final MyFisrtAIPlugin plugin;
     private final Random random = new Random();
     private BukkitTask task;
@@ -38,15 +43,25 @@ final class BotLifeController {
     private Location treeAnchor;
     private List<Location> route = new ArrayList<>();
     private int routeIndex;
+    private Location routeTarget;
+    private final Set<String> explored = new HashSet<>();
+    private long nextScanTick;
+    private long nextMemorySaveTick;
+    private float scanYaw;
+    private int scanStep;
+    private File memoryFile;
 
     BotLifeController(MyFisrtAIPlugin plugin) {
         this.plugin = plugin;
+        this.memoryFile = new File(plugin.getDataFolder(), "explored.yml");
+        loadExplorationMemory();
     }
 
     void start(Player player) {
         stop();
         if (!plugin.getConfig().getBoolean("autonomy.enabled", true)) return;
         destination = null;
+        routeTarget = null;
         lastPosition = player.getLocation().clone();
         lastProgressTick = 0L;
         nextHarvestTick = 0L;
@@ -54,6 +69,10 @@ final class BotLifeController {
         treeAnchor = null;
         route.clear();
         routeIndex = 0;
+        nextScanTick = 0L;
+        nextMemorySaveTick = plugin.getServer().getCurrentTick() + MEMORY_SAVE_INTERVAL_TICKS;
+        scanYaw = player.getLocation().getYaw();
+        scanStep = 0;
         task = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> tick(player), 20L, 5L);
         plugin.getLogger().info("Autonomous wandering enabled for " + player.getName());
     }
@@ -64,7 +83,9 @@ final class BotLifeController {
             task = null;
         }
         destination = null;
+        routeTarget = null;
         route.clear();
+        saveExplorationMemory();
     }
 
     private void tick(Player player) {
@@ -73,20 +94,51 @@ final class BotLifeController {
             return;
         }
 
-        if (destination == null || destination.getWorld() != player.getWorld()
-            || player.getLocation().distanceSquared(destination) < 1.0
-            || isStuck(player)) {
-            player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
+        long now = plugin.getServer().getCurrentTick();
+        rememberCurrentArea(player.getLocation());
+        if (now >= nextMemorySaveTick) {
+            saveExplorationMemory();
+            nextMemorySaveTick = now + MEMORY_SAVE_INTERVAL_TICKS;
+        }
+
+        if (destination == null) {
+            player.setSprinting(false);
+            scanAround(player, now);
+            if (now < nextScanTick) return;
             destination = chooseDestination(player);
+            routeTarget = destination == null ? null : destination.clone();
             route = destination == null ? new ArrayList<>() : findRoute(player.getLocation(), destination);
             routeIndex = 0;
+            nextScanTick = now + SCAN_INTERVAL_TICKS;
             if (destination == null || route.isEmpty()) return;
+        } else if (destination.getWorld() != player.getWorld()
+            || routeTarget == null || routeTarget.distanceSquared(destination) > 0.25
+            || isStuck(player)) {
+            player.setSprinting(false);
+            route = findRoute(player.getLocation(), destination);
+            routeTarget = destination.clone();
+            routeIndex = 0;
+            if (route.isEmpty()) {
+                destination = null;
+                routeTarget = null;
+                return;
+            }
+        }
+
+        if (player.getLocation().distanceSquared(destination) < 1.0) {
+            player.setSprinting(false);
+            destination = null;
+            routeTarget = null;
+            route.clear();
+            return;
         }
 
         while (routeIndex < route.size()
             && player.getLocation().distanceSquared(route.get(routeIndex)) < 0.8) routeIndex++;
         if (routeIndex >= route.size()) {
             destination = null;
+            routeTarget = null;
+            player.setSprinting(false);
             player.setVelocity(new Vector(0, player.getVelocity().getY(), 0));
             return;
         }
@@ -107,7 +159,10 @@ final class BotLifeController {
 
         // Re-check the next step so the bot does not deliberately walk into
         // a wall, liquid, a hole, or outside the world border.
-        Vector velocity = direction.normalize().multiply(WALK_SPEED);
+        boolean sprint = direction.lengthSquared() > 9.0 && player.isOnGround()
+            && player.getFoodLevel() > 6 && player.getHealth() > 8.0;
+        player.setSprinting(sprint);
+        Vector velocity = direction.normalize().multiply(sprint ? WALK_SPEED * 1.45 : WALK_SPEED);
         double verticalDifference = waypoint.getY() - player.getLocation().getY();
         if (verticalDifference > 0.35 && player.isOnGround()) velocity.setY(0.42);
         else velocity.setY(player.getVelocity().getY());
@@ -161,8 +216,13 @@ final class BotLifeController {
             if (awayFromTree.lengthSquared() < 0.01) awayFromTree = new Vector(1, 0, 0);
             Location approach = target.getLocation().clone().add(0.5, 0, 0.5)
                 .add(awayFromTree.normalize().multiply(1.6));
-            if (isSafeStandingSpot(approach)) destination = approach;
-            else destination = null;
+            if (isSafeStandingSpot(approach)) {
+                destination = approach;
+                routeTarget = null; // Rebuild the route to this new approach point on the next tick.
+            } else {
+                destination = null;
+                routeTarget = null;
+            }
             return;
         }
 
@@ -260,6 +320,54 @@ final class BotLifeController {
         return x + ":" + y + ":" + z;
     }
 
+
+    private void scanAround(Player player, long tick) {
+        if (tick < nextScanTick) return;
+        scanYaw += 55.0f;
+        scanStep++;
+        player.lookAt(player.getLocation().clone().add(
+            Math.cos(Math.toRadians(scanYaw)) * 4.0, 0.7,
+            Math.sin(Math.toRadians(scanYaw)) * 4.0), LookAnchor.EYES);
+        if (scanStep >= 7) scanStep = 0;
+    }
+
+    private String areaKey(Location location) {
+        return location.getWorld().getUID() + ":" + Math.floorDiv(location.getBlockX(), 8)
+            + ":" + Math.floorDiv(location.getBlockZ(), 8);
+    }
+
+    private void rememberCurrentArea(Location location) {
+        explored.add(areaKey(location));
+        // Bound memory growth on long-running servers.
+        if (explored.size() > 5000) {
+            List<String> keys = new ArrayList<>(explored);
+            explored.clear();
+            explored.addAll(keys.subList(keys.size() - 4000, keys.size()));
+        }
+    }
+
+    private void loadExplorationMemory() {
+        if (!memoryFile.isFile()) return;
+        YamlConfiguration data = YamlConfiguration.loadConfiguration(memoryFile);
+        explored.addAll(data.getStringList("areas"));
+        plugin.getLogger().info("Loaded " + explored.size() + " explored areas.");
+    }
+
+    private void saveExplorationMemory() {
+        if (memoryFile == null) return;
+        if (!plugin.getDataFolder().exists() && !plugin.getDataFolder().mkdirs()) {
+            plugin.getLogger().warning("Could not create plugin data folder; exploration memory was not saved.");
+            return;
+        }
+        YamlConfiguration data = new YamlConfiguration();
+        data.set("areas", new ArrayList<>(explored));
+        try {
+            data.save(memoryFile);
+        } catch (IOException exception) {
+            plugin.getLogger().warning("Could not save exploration memory: " + exception.getMessage());
+        }
+    }
+
     private boolean isStuck(Player player) {
         Location current = player.getLocation();
         if (lastPosition == null || !current.getWorld().equals(lastPosition.getWorld())) {
@@ -292,7 +400,12 @@ final class BotLifeController {
             candidates.add(candidate);
         }
         if (candidates.isEmpty()) return null;
-        return candidates.get(random.nextInt(candidates.size()));
+        List<Location> unexplored = new ArrayList<>();
+        for (Location candidate : candidates) {
+            if (!explored.contains(areaKey(candidate))) unexplored.add(candidate);
+        }
+        List<Location> pool = unexplored.isEmpty() ? candidates : unexplored;
+        return pool.get(random.nextInt(pool.size()));
     }
 
     private boolean isSafeStandingSpot(Location feet) {
