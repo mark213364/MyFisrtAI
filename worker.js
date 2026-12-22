@@ -385,6 +385,15 @@ async function processUpdate(update, env) {
       return new Response("OK", { status: 200 });
     }
 
+    if (userText === "/plugins") {
+      const appUrl = "https://myfirstai.islamgaliev-maksim12.workers.dev/plugins";
+      await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({chat_id:chatId,text:"🧩 <b>Центр плагинов MyFisrtAI</b>\\nОткрой каталог, чтобы посмотреть доступные расширения.",parse_mode:"HTML",reply_markup:{inline_keyboard:[[{text:"Открыть плагины",web_app:{url:appUrl}}]]}})
+      });
+      return new Response("OK", {status:200});
+    }
+
     if (userText === "/whoami") {
       await sendMessage("👤 Имя: " + escapeHtml(senderName) + "\n🔹 Telegram username: " + escapeHtml(senderUsername) + "\n🆔 ID: <code>" + escapeHtml(String(sender.id || "")) + "</code>");
       return new Response("OK", { status: 200 });
@@ -563,6 +572,21 @@ async function processUpdate(update, env) {
 
 export default {
   async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname.startsWith("/plugins")) {
+      const path = url.pathname === "/plugins" || url.pathname === "/plugins/" ? "plugins/app/index.html" :
+        url.pathname === "/plugins/manifest.json" ? "plugins/manifest.json" :
+        url.pathname === "/plugins/app.js" ? "plugins/app/app.js" :
+        url.pathname === "/plugins/styles.css" ? "plugins/app/styles.css" :
+        url.pathname === "/plugins/app.js/" ? "plugins/app/app.js" :
+        url.pathname.replace(/^\\//, "");
+      const allowed = new Set(["plugins/app/index.html","plugins/manifest.json","plugins/app/app.js","plugins/app/styles.css"]);
+      if (!allowed.has(path)) return new Response("Not Found", {status:404});
+      const asset = await fetch("https://raw.githubusercontent.com/mark213364/MyFisrtAI/main/" + path);
+      if (!asset.ok) return new Response("Plugin asset unavailable", {status:502});
+      const type = path.endsWith(".html") ? "text/html; charset=utf-8" : path.endsWith(".js") || path.endsWith(".json") ? "application/javascript; charset=utf-8" : "text/css; charset=utf-8";
+      return new Response(await asset.text(), {headers:{"Content-Type":type,"Cache-Control":"public, max-age=60","X-Content-Type-Options":"nosniff"}});
+    }
     if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
     let update;
     try {
