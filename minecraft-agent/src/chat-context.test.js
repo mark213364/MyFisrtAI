@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { detectBotMention, PlayerChatContext } from "./chat-context.js";
 
 test("detects nickname at start and case-insensitively", () => {
-  assert.equal(detectBotMention("myfirstai привет", "MyFisrtAI").mentioned, true);
+  assert.equal(detectBotMention("myfisrtai привет", "MyFisrtAI").mentioned, true);
 });
 test("detects nickname after a greeting as direct address", () => {
   const result = detectBotMention("эй MyFisrtAI, пойдём со мной", "MyFisrtAI");
