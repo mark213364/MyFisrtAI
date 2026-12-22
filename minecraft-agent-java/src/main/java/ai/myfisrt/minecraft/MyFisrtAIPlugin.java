@@ -10,6 +10,7 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
     private BotController botController;
     private ChatObserver chatObserver;
     private GeminiClient geminiClient;
+    private BotLifeController botLifeController;
 
     @Override
     public void onEnable() {
@@ -26,6 +27,7 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
 
         controlClient = new ControlClient(this, token);
         geminiClient = new GeminiClient(this, getConfig().getString("gemini-api-key", "").trim());
+        botLifeController = new BotLifeController(this);
         botController = new BotController(this);
         chatObserver = new ChatObserver(this, botController);
 
@@ -39,6 +41,7 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (botLifeController != null) botLifeController.stop();
         if (controlClient != null) controlClient.report("offline", "");
         if (botController != null) botController.stop();
     }
@@ -57,6 +60,7 @@ public final class MyFisrtAIPlugin extends JavaPlugin {
     }
 
     GeminiClient gemini() { return geminiClient; }
+    BotLifeController botLife() { return botLifeController; }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
