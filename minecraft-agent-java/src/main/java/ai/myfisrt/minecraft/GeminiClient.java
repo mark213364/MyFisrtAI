@@ -1,0 +1,98 @@
+package ai.myfisrt.minecraft;
+
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+final class GeminiClient {
+    private static final int MAX_REPLY_CHARS = 240;
+    private static final Pattern TEXT_FIELD = Pattern.compile("\"text\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+    private final JavaPlugin plugin;
+    private final String apiKey;
+    private final String model;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+
+    GeminiClient(JavaPlugin plugin, String apiKey) {
+        this.plugin = plugin;
+        this.apiKey = apiKey == null ? "" : apiKey.trim();
+        this.model = plugin.getConfig().getString("gemini-model", "gemini-2.5-flash").trim();
+    }
+
+    boolean isConfigured() { return !apiKey.isBlank(); }
+
+    CompletableFuture<String> reply(String player, String recentChat) {
+        if (!isConfigured()) return CompletableFuture.completedFuture(null);
+        String prompt = "Ты MyFisrtAI — дружелюбный игрок Minecraft на сервере. " +
+            "Отвечай по-русски, естественно и коротко (не более 2 предложений, максимум 240 символов). " +
+            "Ты обычный игрок: не утверждай, что у тебя есть права администратора, доступ к консоли или особые полномочия. " +
+            "Не выполняй и не обещай опасные действия. Игрок " + player + " написал сообщение с упоминанием тебя. " +
+            "Контекст чата:\n" + recentChat + "\nОтветь игроку напрямую, без префикса ника.";
+        String body = "{\"contents\":[{\"parts\":[{\"text\":\"" + jsonEscape(prompt) + "\"}]}]," +
+            "\"generationConfig\":{\"temperature\":0.8,\"maxOutputTokens\":120}}";
+        URI uri = URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + model +
+            ":generateContent?key=" + apiKey);
+        HttpRequest request = HttpRequest.newBuilder(uri)
+            .timeout(Duration.ofSeconds(25))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+            .build();
+
+        return http.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+            .thenApply(response -> {
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    plugin.getLogger().warning("Gemini API request failed with HTTP " + response.statusCode());
+                    return null;
+                }
+                Matcher matcher = TEXT_FIELD.matcher(response.body());
+                if (!matcher.find()) {
+                    plugin.getLogger().warning("Gemini returned no text candidate.");
+                    return null;
+                }
+                String answer = jsonUnescape(matcher.group(1)).replaceAll("[\\r\\n]+", " ").trim();
+                if (answer.isEmpty()) return null;
+                return answer.substring(0, Math.min(MAX_REPLY_CHARS, answer.length()));
+            })
+            .exceptionally(error -> {
+                plugin.getLogger().warning("Gemini request failed: " + error.getClass().getSimpleName());
+                return null;
+            });
+    }
+
+    private static String jsonEscape(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+
+    private static String jsonUnescape(String value) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c != '\\' || i + 1 >= value.length()) { out.append(c); continue; }
+            char n = value.charAt(++i);
+            switch (n) {
+                case '"', '\\', '/' -> out.append(n);
+                case 'n' -> out.append('\n');
+                case 'r' -> out.append('\r');
+                case 't' -> out.append('\t');
+                case 'b' -> out.append('\b');
+                case 'f' -> out.append('\f');
+                case 'u' -> {
+                    if (i + 4 < value.length()) {
+                        try { out.append((char) Integer.parseInt(value.substring(i + 1, i + 5), 16)); i += 4; }
+                        catch (NumberFormatException ignored) { }
+                    }
+                }
+                default -> out.append(n);
+            }
+        }
+        return out.toString();
+    }
+}
