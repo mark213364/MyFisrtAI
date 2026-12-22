@@ -14,3 +14,6 @@ autonomy:
   harvest-trees: true
   harvest-radius: 5
   max-logs-per-tree: 12
+  collect-items: true
+  auto-eat: true
+  avoid-hostiles: true
