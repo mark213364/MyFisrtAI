@@ -104,8 +104,13 @@ final class BotLifeController {
 
         if (destination == null) {
             player.setSprinting(false);
-            scanAround(player, now);
-            if (now < nextScanTick) return;
+            if (scanStep < 7) {
+                if (now < nextScanTick) return;
+                scanAround(player, now);
+                nextScanTick = now + 8L;
+                if (scanStep < 7) return;
+            }
+            scanStep = 0;
             destination = chooseDestination(player);
             routeTarget = destination == null ? null : destination.clone();
             route = destination == null ? new ArrayList<>() : findRoute(player.getLocation(), destination);
@@ -341,7 +346,6 @@ final class BotLifeController {
 
 
     private void scanAround(Player player, long tick) {
-        if (tick < nextScanTick) return;
         scanYaw += 55.0f;
         scanStep++;
         player.lookAt(player.getLocation().clone().add(
