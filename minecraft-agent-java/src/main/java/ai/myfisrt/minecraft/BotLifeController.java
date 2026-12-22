@@ -472,10 +472,6 @@ final class BotLifeController {
 
         collectNearbyDrops(player);
         eatIfHungry(player);
-        craftStarterKit(player);
-        trySleep(player);
-        performCombat(player);
-        if (fleeHostiles(player)) return;
         if (mode == Mode.STOPPED) return;
         if (mode == Mode.FOLLOW) {
             Player target = Bukkit.getPlayerExact(followTarget);
@@ -540,7 +536,6 @@ final class BotLifeController {
         }
 
         harvestNearbyTree(player);
-        mineNearbyResource(player);
 
         Location waypoint = route.get(routeIndex);
         // Aim toward the waypoint at eye level; aiming 0.8 blocks above its
