@@ -392,7 +392,7 @@ final class BotLifeController {
     private int findWoodenPickaxe(Player player) { return findMaterial(player, Material.WOODEN_PICKAXE); }
     private int findWoodenAxe(Player player) { return findMaterial(player, Material.WOODEN_AXE); }
     private int findMaterial(Player player, Material material) {
-        for (int slot = 0; slot < 9; slot++) {
+        for (int slot = 0; slot < player.getInventory().getStorageContents().length; slot++) {
             ItemStack item = player.getInventory().getItem(slot);
             if (item != null && item.getType() == material) return slot;
         }
@@ -460,11 +460,19 @@ final class BotLifeController {
         for (int x = -3; x <= 3; x++) for (int y = -2; y <= 2; y++) for (int z = -3; z <= 3; z++) {
             Block block = player.getLocation().getBlock().getRelative(x, y, z);
             Material type = block.getType();
-            boolean ore = type.name().endsWith("_ORE") || type == Material.COAL_ORE
-                || type == Material.DEEPSLATE_COAL_ORE || type == Material.ANCIENT_DEBRIS;
-            boolean stone = type == Material.STONE || type == Material.COBBLESTONE
-                || type == Material.DEEPSLATE || type == Material.COBBLED_DEEPSLATE;
-            if (!ore && !stone) continue;
+            boolean matches = switch (mineTarget) {
+                case "stone" -> type == Material.STONE || type == Material.COBBLESTONE
+                    || type == Material.DEEPSLATE || type == Material.COBBLED_DEEPSLATE;
+                case "coal" -> type == Material.COAL_ORE || type == Material.DEEPSLATE_COAL_ORE;
+                case "iron" -> type == Material.IRON_ORE || type == Material.DEEPSLATE_IRON_ORE;
+                case "copper" -> type == Material.COPPER_ORE || type == Material.DEEPSLATE_COPPER_ORE;
+                case "gold" -> type == Material.GOLD_ORE || type == Material.DEEPSLATE_GOLD_ORE;
+                case "diamond" -> type == Material.DIAMOND_ORE || type == Material.DEEPSLATE_DIAMOND_ORE;
+                case "redstone" -> type == Material.REDSTONE_ORE || type == Material.DEEPSLATE_REDSTONE_ORE;
+                case "lapis" -> type == Material.LAPIS_ORE || type == Material.DEEPSLATE_LAPIS_ORE;
+                default -> false;
+            };
+            if (!matches) continue;
             double distance = block.getLocation().add(0.5, 0.5, 0.5).distanceSquared(player.getLocation());
             if (distance < best) { best = distance; target = block; }
         }
