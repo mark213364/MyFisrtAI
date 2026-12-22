@@ -1,0 +1,5 @@
+control-url: "https://myfirstai.islamgaliev-maksim12.workers.dev"
+# Set this in the server environment, not in this file:
+# MINECRAFT_AGENT_TOKEN=...
+poll-seconds: 10
+default-nickname: "MyFisrtAI"
