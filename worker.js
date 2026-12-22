@@ -600,10 +600,13 @@ async function processUpdate(update, env) {
         if (urlContent) messages.push({ role: "user", content: `Содержимое страницы:\n${urlContent}` });
 
         const totalLength = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
-        if (totalLength > 5000) {
-          const lastUserMessage = messages[messages.length - 1];
+        if (totalLength > 12000) {
+          const recentMessages = messages.slice(-18).map(m => ({
+            role: m.role,
+            content: String(m.content || "").slice(-1100)
+          }));
           messages.length = 0;
-          messages.push(lastUserMessage);
+          messages.push(...recentMessages);
         }
 
         const summary = await getConversationSummary();
