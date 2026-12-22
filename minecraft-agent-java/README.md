@@ -13,8 +13,9 @@ https://modrinth.com/project/fakeplayerplus
 
 1. Install FakePlayerPlus for Paper 26.3 in the server's `plugins/` directory.
 2. Install the MyFisrtAI plugin JAR from the GitHub Actions build artifact in the same directory.
-3. Set the environment variable `MINECRAFT_AGENT_TOKEN` in the MCServerHost Java server environment. It must match the Cloudflare Worker secret with the same name.
-4. Restart the server.
+3. Set the Cloudflare Worker secret `MINECRAFT_AGENT_TOKEN` to a new secret value. On MCServerHost, if environment variables are unavailable, open `plugins/MyFisrtAI/config.yml` and paste the same value into `agent-token`. The plugin checks the environment variable first, then this config value.
+4. Keep `config.yml` private and never commit or share the token. Anyone with file access can read it.
+5. Restart the server.
 
 The plugin polls `/api/minecraft/agent` every 10 seconds, spawns/removes the configured player with FakePlayerPlus, and reports status. It never grants OP to the fake player. Console dispatch is restricted to fixed, validated FakePlayerPlus spawn/remove commands; there is no arbitrary command bridge.
 
