@@ -101,6 +101,9 @@ final class BotLifeController {
     private int requestedLogs;
     private int taskLogsCollected;
     private String mineTarget = "";
+    private int requestedResources;
+    private int minedResources;
+    private Material requestedLogMaterial;
 
     boolean handleCommand(Player sender, String raw) {
         if (raw == null) return false;
@@ -171,12 +174,15 @@ final class BotLifeController {
                 mode = Mode.WANDER; destination = null; route.clear(); routeTarget = null;
                 woodTaskActive = true; mineTarget = "";
                 requestedLogs = decision.amount() > 0 ? decision.amount() : 2;
+                requestedLogMaterial = logMaterialFromName(target);
                 taskLogsCollected = 0; harvestedLogs = 0; treeAnchor = null; nextHarvestTick = 0L;
             }
             case "MINE" -> {
                 mode = Mode.WANDER; destination = null; route.clear(); routeTarget = null;
                 woodTaskActive = false;
                 mineTarget = target;
+                requestedResources = decision.amount() > 0 ? decision.amount() : 0;
+                minedResources = 0;
                 nextMineTick = 0L;
             }
             case "INVENTORY" -> bot.chat("В инвентаре: " + inventorySummary(bot) + ".");
@@ -199,6 +205,20 @@ final class BotLifeController {
         }
     }
 
+    private Material logMaterialFromName(String value) {
+        if (value == null || value.isBlank()) return null;
+        return switch (value.toLowerCase(java.util.Locale.ROOT)) {
+            case "oak", "дуб", "дубовое" -> Material.OAK_LOG;
+            case "spruce", "ель", "еловое" -> Material.SPRUCE_LOG;
+            case "birch", "берёза", "береза" -> Material.BIRCH_LOG;
+            case "jungle", "тропическое" -> Material.JUNGLE_LOG;
+            case "acacia", "акация" -> Material.ACACIA_LOG;
+            case "dark_oak", "тёмный дуб", "темный дуб" -> Material.DARK_OAK_LOG;
+            case "mangrove", "мангровое" -> Material.MANGROVE_LOG;
+            case "cherry", "вишня" -> Material.CHERRY_LOG;
+            default -> null;
+        };
+    }
     private Material materialFromName(String value) {
         if (value == null || value.isBlank()) return null;
         String name = value.toUpperCase(java.util.Locale.ROOT).replace(' ', '_').replace('-', '_');
@@ -482,8 +502,14 @@ final class BotLifeController {
         player.getInventory().setHeldItemSlot(pickaxe);
         turnToward(player, target.getLocation().add(0.5, 0.5, 0.5));
         player.swingMainHand();
-        if (player.breakBlock(target)) nextMineTick = now + 16L;
-        else nextMineTick = now + 40L;
+        if (player.breakBlock(target)) {
+            nextMineTick = now + 16L;
+            minedResources++;
+            if (requestedResources > 0 && minedResources >= requestedResources) {
+                mineTarget = "";
+                player.chat("Поручение по добыче ресурса выполнено: " + minedResources + ".");
+            }
+        } else nextMineTick = now + 40L;
     }
 
     private int findTool(Player player, String suffix) {
@@ -662,6 +688,7 @@ final class BotLifeController {
                 for (int z = -radius; z <= radius; z++) {
                     Block block = here.getBlock().getRelative(x, y, z);
                     if (!Tag.LOGS.isTagged(block.getType())) continue;
+                    if (requestedLogMaterial != null && block.getType() != requestedLogMaterial) continue;
                     double distance = block.getLocation().add(0.5, 0.5, 0.5).distanceSquared(here);
                     if (distance > radius * radius || distance >= best || !hasNearbyLeaves(block)) continue;
                     best = distance;
