@@ -53,6 +53,28 @@ async function processUpdate(update, env) {
         .replace(/>/g, "&gt;");
     }
 
+    // ===== ТЕКУЩИЕ ДАТА И ВРЕМЯ =====
+    function currentDateTimeText() {
+      const timeZone = String(env.TIME_ZONE || "Asia/Almaty").trim() || "Asia/Almaty";
+      const parts = new Intl.DateTimeFormat("ru-RU", {
+        timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+      }).formatToParts(new Date());
+      const part = name => parts.find(item => item.type === name)?.value || "";
+      const date = [part("weekday"), part("day") + " " + part("month"), part("year") + " года"].join(", ");
+      const clock = [part("hour"), part("minute"), part("second")].join(":");
+      return "📅 <b>Сегодня:</b> " + escapeHtml(date) +
+        "\n🕒 <b>Точное время:</b> <code>" + escapeHtml(clock) + "</code>" +
+        "\n🌍 <b>Часовой пояс:</b> <code>" + escapeHtml(timeZone) + "</code>";
+    }
+
+    function isDateTimeRequest(text) {
+      const value = String(text || "").toLowerCase().trim();
+      const command = value.split(/\s+/, 1)[0].split("@", 1)[0];
+      if (["/time", "/date", "/datetime", "/clock"].includes(command)) return true;
+      return /(?:который\s+час|сколько\s+сейчас\s+времени|сколько\s+времени\s+сейчас|текущее\s+время|точное\s+время|какая\s+сегодня\s+дата|какое\s+сегодня\s+число|какой\s+сегодня\s+день|какой\s+сейчас\s+год|какой\s+сегодня\s+год|дата\s+и\s+время|сегодняшняя\s+дата)/i.test(value);
+    }
+
     // ===== ПОИСК =====
 
     async function searchWeb(query) {
@@ -442,7 +464,7 @@ async function processUpdate(update, env) {
     }
 
     if (userText === "/start") {
-      await sendMessage("👋 Привет! Я markAI — твой ИИ-ассистент 🤖\n\n✍️ Пиши, чем помочь. Я учитываю контекст текущего чата и сохраняю важные детали.\n\n💬 /newchat — создать отдельный чат.\n📚 /chats — переключаться между чатами и удалять ненужные.\n\n🖼️ Отправь фото, 🔗 ссылку или 📄 документ — я помогу разобраться.\n🌐 Также умею искать в интернете.");
+      await sendMessage("👋 Привет! Я markAI — твой ИИ-ассистент 🤖\n\n✍️ Пиши, чем помочь. Я учитываю контекст текущего чата и сохраняю важные детали.\n\n💬 /newchat — создать отдельный чат.\n📚 /chats — переключаться между чатами и удалять ненужные.\n🕒 /time — текущие дата и время.\n🌐 /search запрос — поиск информации в интернете.\n\n🖼️ Отправь фото, 🔗 ссылку или 📄 документ — я помогу разобраться.");
       return new Response("OK", { status: 200 });
     }
 
@@ -459,6 +481,14 @@ async function processUpdate(update, env) {
       await sendMessage("👤 Имя: " + escapeHtml(senderName) + "\n🔹 Telegram username: " + escapeHtml(senderUsername) + "\n🆔 ID: <code>" + escapeHtml(String(sender.id || "")) + "</code>");
       return new Response("OK", { status: 200 });
     }
+    if (isDateTimeRequest(userText)) {
+      const answer = currentDateTimeText();
+      await saveToHistory("user", userText);
+      await sendMessage(answer);
+      await saveToHistory("assistant", answer.replace(/<[^>]+>/g, ""));
+      return new Response("OK", { status: 200 });
+    }
+
 
     // ===== MINECRAFT: OWNER-ONLY SETTINGS =====
     const MINECRAFT_OWNER_ID = "5946292761";
@@ -623,10 +653,13 @@ async function processUpdate(update, env) {
         await saveToHistory("user", userText);
         const history = await loadHistory();
 
-        // Поиск только по явному запросу; не засоряем контекст при коротких уточнениях.
-        const shouldSearchWeb = /(?:найди|поищи|ищи|загугли|посмотри|проверь|узнай).{0,80}(?:в интернете|в сети|онлайн|в вебе|сайты|источники|свеж(?:ую|ие)|актуальн(?:ую|ые)|последн(?:ие|юю)|новост|цен(?:у|ы)|курс)|(?:найди|поищи|загугли)\\s/i.test(userText)
-          || /(?:что сейчас происходит|последние новости|актуальные новости|сегодняшние новости|текущая цена|курс валют на сегодня)/i.test(userText);
-        const webContext = shouldSearchWeb ? await searchWeb(userText) : null;
+        // Поиск по явной просьбе или когда вопрос зависит от свежих данных.
+        const shouldSearchWeb =
+          /^\\s*\\/search(?:@\\w+)?\\s+/i.test(userText) ||
+          /^\\s*(?:найди|поищи|ищи|загугли|поиск)\\s+/i.test(userText) ||
+          /(?:найди|поищи|ищи|загугли|посмотри|проверь|узнай).{0,120}(?:в интернете|в сети|онлайн|в вебе|сайты|источники|свеж(?:ую|ие)|актуальн(?:ую|ые)|последн(?:ие|юю)|новост|цен(?:у|ы)|курс)/i.test(userText) ||
+          /(?:последние новости|актуальные новости|сегодняшние новости|что нового сегодня|что сейчас происходит|текущая цена|курс валют на сегодня|свежие данные|актуальная информация|последнее обновление|последняя версия)/i.test(userText);
+        const webContext = shouldSearchWeb ? await searchWeb(userText.replace(/^\\s*\\/search(?:@\\w+)?\\s*/i, "")) : null;
         const messages = [...history];
         // Внешние данные добавляются к текущей реплике, а не маскируются под новое сообщение пользователя.
         if (webContext && messages.length) {
