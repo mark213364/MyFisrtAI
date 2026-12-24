@@ -739,11 +739,11 @@ async function processUpdate(update, env) {
 
         // Автоматический веб-поиск для содержательных запросов.
         // Команды даты/времени, приветствия и короткие реплики не требуют поиска.
-        const normalizedUserText = userText.replace(/^\\s*\\/search(?:@\\w+)?\\s*/i, "").trim();
+        const normalizedUserText = userText.replace(/^\s*\/search(?:@\w+)?\s*/i, "").trim();
         const isSmallTalk =
-          /^(?:привет|здравствуй(?:те)?|доброе утро|добрый день|добрый вечер|спокойной ночи|пока|до свидания|спасибо|благодарю|ок(?:ей)?|ладно|понятно|ясно|ага|угу|нет|да|хорошо|круто|класс)[!.?\\s]*$/i.test(normalizedUserText) ||
-          /^(?:как дела|что делаешь|ты тут|ты здесь|кто ты|что ты умеешь)[?!\\s]*$/i.test(normalizedUserText);
-        const isUtilityCommand = /^\\s*\\/(?:start|help|menu|time|date|datetime|clock|settings|cancel)(?:@\\w+)?(?:\\s|$)/i.test(userText);
+          /^(?:привет|здравствуй(?:те)?|доброе утро|добрый день|добрый вечер|спокойной ночи|пока|до свидания|спасибо|благодарю|ок(?:ей)?|ладно|понятно|ясно|ага|угу|нет|да|хорошо|круто|класс)[!.?\s]*$/i.test(normalizedUserText) ||
+          /^(?:как дела|что делаешь|ты тут|ты здесь|кто ты|что ты умеешь)[?!\s]*$/i.test(normalizedUserText);
+        const isUtilityCommand = /^\s*\/(?:start|help|menu|time|date|datetime|clock|settings|cancel)(?:@\w+)?(?:\s|$)/i.test(userText);
         const shouldSearchWeb = !isSmallTalk && !isUtilityCommand &&
           !isDateTimeRequest(userText) &&
           normalizedUserText.length >= 9;
