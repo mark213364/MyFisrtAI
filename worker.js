@@ -655,11 +655,11 @@ async function processUpdate(update, env) {
 
         // Поиск по явной просьбе или когда вопрос зависит от свежих данных.
         const shouldSearchWeb =
-          /^\\s*\\/search(?:@\\w+)?\\s+/i.test(userText) ||
-          /^\\s*(?:найди|поищи|ищи|загугли|поиск)\\s+/i.test(userText) ||
+          /^\s*\/search(?:@\w+)?\s+/i.test(userText) ||
+          /^\s*(?:найди|поищи|ищи|загугли|поиск)\s+/i.test(userText) ||
           /(?:найди|поищи|ищи|загугли|посмотри|проверь|узнай).{0,120}(?:в интернете|в сети|онлайн|в вебе|сайты|источники|свеж(?:ую|ие)|актуальн(?:ую|ые)|последн(?:ие|юю)|новост|цен(?:у|ы)|курс)/i.test(userText) ||
           /(?:последние новости|актуальные новости|сегодняшние новости|что нового сегодня|что сейчас происходит|текущая цена|курс валют на сегодня|свежие данные|актуальная информация|последнее обновление|последняя версия)/i.test(userText);
-        const webContext = shouldSearchWeb ? await searchWeb(userText.replace(/^\\s*\\/search(?:@\\w+)?\\s*/i, "")) : null;
+        const webContext = shouldSearchWeb ? await searchWeb(userText.replace(/^\s*\/search(?:@\w+)?\s*/i, "")) : null;
         const messages = [...history];
         // Внешние данные добавляются к текущей реплике, а не маскируются под новое сообщение пользователя.
         if (webContext && messages.length) {
